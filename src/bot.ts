@@ -1,7 +1,7 @@
-import { Bot, InputFile } from 'grammy';
+import { Bot, InputFile, InlineKeyboard } from 'grammy';
 import axios from 'axios';
 import { runAgentLoop } from './agent';
-import { saveMessage } from './db';
+import { saveMessage, setSetting } from './db';
 import { transcribeVoice, generateVoice } from './voice';
 import { askGeminiVision } from './subagents';
 
@@ -22,6 +22,34 @@ export function setupBot(token: string, allowedUserId: number) {
         }
 
         await next();
+    });
+
+    // Model selection command
+    bot.command('model', async (ctx) => {
+        const keyboard = new InlineKeyboard()
+            .text('Moonshot (Kimi)', 'setmodel_moonshot:moonshot-v1-8k').row()
+            .text('OpenAI (GPT-4o)', 'setmodel_openai:gpt-4o').row()
+            .text('Anthropic (Claude 3.5)', 'setmodel_openrouter:anthropic/claude-3.5-sonnet').row()
+            .text('Google (Gemini 2.5)', 'setmodel_google:gemini-2.5-flash').row()
+            .text('DeepSeek (V3)', 'setmodel_openrouter:deepseek/deepseek-chat').row()
+            .text('OpenRouter (Auto)', 'setmodel_openrouter:openrouter/auto');
+
+        await ctx.reply('Select your Primary Brain:', { reply_markup: keyboard });
+    });
+
+    // Handle Inline Keyboard callbacks
+    bot.on('callback_query:data', async (ctx) => {
+        if (ctx.callbackQuery.data.startsWith('setmodel_')) {
+            const modelTarget = ctx.callbackQuery.data.substring('setmodel_'.length);
+            try {
+                setSetting('primary_model', modelTarget);
+                await ctx.answerCallbackQuery({ text: `Switched to ${modelTarget.split(':')[0]}!` });
+                await ctx.editMessageText(`🧠 Primary brain successfully switched to: **${modelTarget}**`, { parse_mode: 'Markdown' });
+            } catch (e) {
+                console.error("[Bot] Failed to switch model setting", e);
+                await ctx.answerCallbackQuery({ text: 'Error switching models.' });
+            }
+        }
     });
 
     bot.on('message:text', async (ctx) => {

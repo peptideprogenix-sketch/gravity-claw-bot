@@ -36,6 +36,14 @@ export function initDb() {
         )
     `);
 
+    // Create settings table (for persisting app state)
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS app_settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        )
+    `);
+
     // Complete the FTS5 setup
     // We create an FTS5 virtual table synchronized via triggers to the main memories table
     db.exec(`
@@ -104,4 +112,17 @@ export function searchMemories(keyword: string): Array<{ content: string }> {
         console.error("[Database] FTS5 search failed using query string:", query, e);
         return [];
     }
+}
+
+export function getSetting(key: string): string | null {
+    if (!db) throw new Error("DB not initialized");
+    const stmt = db.prepare('SELECT value FROM app_settings WHERE key = ?');
+    const result = stmt.get(key) as { value: string } | undefined;
+    return result ? result.value : null;
+}
+
+export function setSetting(key: string, value: string): void {
+    if (!db) throw new Error("DB not initialized");
+    const stmt = db.prepare('INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
+    stmt.run(key, value);
 }

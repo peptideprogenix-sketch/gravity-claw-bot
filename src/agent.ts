@@ -1,13 +1,8 @@
 import OpenAI from 'openai';
-import { storeMemory, searchMemories, getRecentMessages } from './db';
-import { executeCommand, readFile, writeFile, listDirectory } from './localTools';
+import { storeMemory, searchMemories, getRecentMessages, getSetting } from './db';
+import { executeCommand, readFile, writeFile, listDirectory, deleteFile, searchFiles } from './localTools';
 import { getDynamicMcpTools, callMcpTool } from './mcp';
 import { askCodex, askDeepSeek, askClaudeEmergency } from './subagents';
-
-const openai = new OpenAI({
-    apiKey: process.env.MOONSHOT_API_KEY || 'missing_moonshot_key',
-    baseURL: 'https://api.moonshot.ai/v1',
-});
 
 const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     {
@@ -150,6 +145,33 @@ const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
                 required: ['prompt']
             }
         }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'delete_file',
+            description: 'Deletes a file or directory at the specified local path.',
+            parameters: {
+                type: 'object',
+                properties: { filePath: { type: 'string', description: 'The absolute or relative path to delete.' } },
+                required: ['filePath']
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'search_files',
+            description: 'Search for files by filename or content (regex pattern) within a directory.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    dirPath: { type: 'string', description: 'The directory to search inside.' },
+                    pattern: { type: 'string', description: 'The regex pattern to search for.' }
+                },
+                required: ['dirPath', 'pattern']
+            }
+        }
     }
 ];
 
@@ -174,6 +196,32 @@ export async function runAgentLoop(userMessage: string): Promise<string> {
     const MAX_ITERATIONS = 5;
     let iterations = 0;
 
+    // Dynamically fetch user's active model choice
+    const activeModelStr = getSetting('primary_model') || 'moonshot:moonshot-v1-8k';
+    const [provider, modelId] = activeModelStr.split(':');
+
+    let baseURL: string | undefined = undefined;
+    let apiKey: string | undefined = undefined;
+
+    if (provider === 'moonshot') {
+        baseURL = 'https://api.moonshot.ai/v1';
+        apiKey = process.env.MOONSHOT_API_KEY;
+    } else if (provider === 'openai') {
+        baseURL = undefined; // defaults to api.openai.com
+        apiKey = process.env.OPENAI_API_KEY;
+    } else if (provider === 'openrouter') {
+        baseURL = 'https://openrouter.ai/api/v1';
+        apiKey = process.env.OPENROUTER_API_KEY;
+    } else if (provider === 'google') {
+        baseURL = 'https://generativelanguage.googleapis.com/v1beta/openai/';
+        apiKey = process.env.GOOGLE_API_KEY;
+    }
+
+    const dynamicAiClient = new OpenAI({
+        baseURL,
+        apiKey: apiKey || 'missing_key_for_provider_' + provider
+    });
+
     while (iterations < MAX_ITERATIONS) {
         iterations++;
 
@@ -182,8 +230,8 @@ export async function runAgentLoop(userMessage: string): Promise<string> {
             const dynamicMcpTools = await getDynamicMcpTools();
             const allTools = [...tools, ...dynamicMcpTools];
 
-            const response = await openai.chat.completions.create({
-                model: 'moonshot-v1-8k',
+            const response = await dynamicAiClient.chat.completions.create({
+                model: modelId || 'moonshot-v1-8k',
                 messages: messages,
                 tools: allTools,
             });
@@ -223,6 +271,10 @@ export async function runAgentLoop(userMessage: string): Promise<string> {
                         toolResultContent = await writeFile(args.filePath, args.content);
                     } else if (toolCall.function.name === 'list_directory') {
                         toolResultContent = await listDirectory(args.dirPath);
+                    } else if (toolCall.function.name === 'delete_file') {
+                        toolResultContent = await deleteFile(args.filePath);
+                    } else if (toolCall.function.name === 'search_files') {
+                        toolResultContent = await searchFiles(args.dirPath, args.pattern);
                     } else if (toolCall.function.name === 'delegate_to_coder') {
                         toolResultContent = await askCodex(args.prompt);
                     } else if (toolCall.function.name === 'delegate_to_researcher') {
