@@ -1,0 +1,214 @@
+import OpenAI from 'openai';
+import { storeMemory, searchMemories, getRecentMessages } from './db';
+import { executeCommand, readFile, writeFile, listDirectory } from './localTools';
+import { getDynamicMcpTools, callMcpTool } from './mcp';
+
+const openai = new OpenAI({
+    apiKey: process.env.MOONSHOT_API_KEY,
+    baseURL: 'https://api.moonshot.ai/v1',
+});
+
+const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
+    {
+        type: 'function',
+        function: {
+            name: 'get_current_time',
+            description: 'Get the current local time.',
+            parameters: {
+                type: 'object',
+                properties: {},
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'store_memory',
+            description: 'Save an important fact or preference about the user into long-term persistent memory.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    content: {
+                        type: 'string',
+                        description: 'The fact or context to remember (e.g., "User favorite color is blue" or "User lives in New York").'
+                    }
+                },
+                required: ['content']
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'search_memory',
+            description: 'Search the long-term persistent memory for previously stored facts using keyword matching.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    keyword: {
+                        type: 'string',
+                        description: 'A single strong keyword to search for (e.g., "color", "birthday", "project").'
+                    }
+                },
+                required: ['keyword']
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'execute_command',
+            description: 'Execute a shell command on the host Windows machine using child_process.exec. Use this to access the operating system.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    command: {
+                        type: 'string',
+                        description: 'The exact Windows shell command to run (e.g. "dir", "mkdir foo", "Get-Process").'
+                    }
+                },
+                required: ['command']
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'read_file',
+            description: 'Read the text contents of a local file path.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    filePath: { type: 'string', description: 'The absolute or relative path to the file.' }
+                },
+                required: ['filePath']
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'write_file',
+            description: 'Create or overwrite a file at a local path with specific content.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    filePath: { type: 'string', description: 'The absolute or relative path to the file.' },
+                    content: { type: 'string', description: 'The text content to write into the file.' }
+                },
+                required: ['filePath', 'content']
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'list_directory',
+            description: 'List all files and folders residing in a specific local directory path.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    dirPath: { type: 'string', description: 'The absolute or relative directory path to inspect.' }
+                },
+                required: ['dirPath']
+            }
+        }
+    }
+];
+
+export async function runAgentLoop(userMessage: string): Promise<string> {
+    const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
+        { role: 'system', content: "You are Gravity Claw, a lean and secure personal AI agent. You have access to persistent memory tools. If the user tells you a fact about themselves, ALWAYS use store_memory to save it. If the user asks you about themselves, ALWAYS use search_memory first before guessing." }
+    ];
+
+    // INJECT RECENT CONTEXT
+    // Fetch the last 10 back-and-forth messages (excluding this current one) to give the LLM short-term memory
+    const history = getRecentMessages(10);
+    for (const msg of history) {
+        // Only safely inject valid roles known by type
+        if (msg.role === 'user' || msg.role === 'assistant' || msg.role === 'system') {
+            messages.push({ role: msg.role as any, content: msg.content });
+        }
+    }
+
+    // Add the current message
+    messages.push({ role: 'user', content: userMessage });
+
+    const MAX_ITERATIONS = 5;
+    let iterations = 0;
+
+    while (iterations < MAX_ITERATIONS) {
+        iterations++;
+
+        try {
+            // Dynamically combine hardcoded local tools with connected MCP Server tools
+            const dynamicMcpTools = await getDynamicMcpTools();
+            const allTools = [...tools, ...dynamicMcpTools];
+
+            const response = await openai.chat.completions.create({
+                model: 'moonshot-v1-8k',
+                messages: messages,
+                tools: allTools,
+            });
+
+            const choice = response.choices[0];
+            const message = choice.message;
+
+            messages.push(message as any);
+
+            if (message.tool_calls && message.tool_calls.length > 0) {
+                for (const rawToolCall of message.tool_calls) {
+                    const toolCall = rawToolCall as any;
+                    console.log(`[Agent] Requesting tool: ${toolCall.function.name}`);
+
+                    let toolResultContent = '';
+                    const args = toolCall.function.arguments ? JSON.parse(toolCall.function.arguments) : {};
+
+                    if (toolCall.function.name === 'get_current_time') {
+                        toolResultContent = new Date().toISOString();
+                    } else if (toolCall.function.name === 'store_memory') {
+                        storeMemory(args.content);
+                        toolResultContent = "Memory stored successfully.";
+                    } else if (toolCall.function.name === 'search_memory') {
+                        const results = searchMemories(args.keyword);
+                        if (results.length === 0) {
+                            toolResultContent = "No memories found for that keyword.";
+                        } else {
+                            toolResultContent = "Found memories:\n" + results.map((r: any) => "- " + r.content).join("\n");
+                        }
+                    } else if (toolCall.function.name === 'execute_command') {
+                        // In Level 4, we directly execute. Note: In a production open bot, this requires extreme safety. 
+                        // Since this bot is strictly whitelisted to your Telegram ID, it acts as your personal root delegate.
+                        toolResultContent = await executeCommand(args.command);
+                    } else if (toolCall.function.name === 'read_file') {
+                        toolResultContent = await readFile(args.filePath);
+                    } else if (toolCall.function.name === 'write_file') {
+                        toolResultContent = await writeFile(args.filePath, args.content);
+                    } else if (toolCall.function.name === 'list_directory') {
+                        toolResultContent = await listDirectory(args.dirPath);
+                    } else if (toolCall.function.name.startsWith('mcp__')) {
+                        // Route requests meant for external MCP connections to the bridge
+                        toolResultContent = await callMcpTool(toolCall.function.name, args);
+                    } else {
+                        toolResultContent = `Error: Unknown tool ${toolCall.function.name}`;
+                    }
+
+                    messages.push({
+                        role: 'tool',
+                        tool_call_id: toolCall.id,
+                        content: toolResultContent
+                    });
+                }
+                // Loop continues to let Kimi see the tool result and respond
+            } else {
+                // No tool use, we have our final text response
+                return message.content || "I don't have a response.";
+            }
+        } catch (error) {
+            console.error('[Agent Error] API request failed:', error);
+            return "Sorry, I encountered an error while processing your request.";
+        }
+    }
+
+    return "Error: Maximum agent iterations reached. Safety limit triggered.";
+}

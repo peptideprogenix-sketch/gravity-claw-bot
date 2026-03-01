@@ -1,0 +1,1 @@
+const { Bot } = require('grammy'); const bot = new Bot('8639046592:AAGwe0Dt3FTMD_8yy3wgpwt0dCJHnCIho7o'); bot.on('message', ctx => { console.log('============================='); console.log('YOUR TELEGRAM USER ID IS: ' + ctx.from.id); console.log('============================='); process.exit(0); }); bot.start(); console.log('Waiting for you to say Hi to @BioPrimeX_bot...');

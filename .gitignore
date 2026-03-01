@@ -1,0 +1,18 @@
+# Dependencies
+node_modules/
+
+# Environment Variables (CRITICAL: Never commit API keys)
+.env
+
+# Database
+gravity-claw.db
+gravity-claw.db-journal
+
+# Build output
+dist/
+*.tsbuildinfo
+
+# Editor/OS files
+.vscode/
+.DS_Store
+Thumbs.db

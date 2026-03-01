@@ -1,0 +1,137 @@
+import { Bot, InputFile } from 'grammy';
+import axios from 'axios';
+import { runAgentLoop } from './agent';
+import { saveMessage } from './db';
+import { transcribeVoice, generateVoice } from './voice';
+
+
+let activeBotInstance: Bot | null = null;
+let activeAllowedUserId: number | null = null;
+
+export function setupBot(token: string, allowedUserId: number) {
+    const bot = new Bot(token);
+
+    // Middleware to enforce User ID whitelist (SECURITY RULE #1)
+    bot.use(async (ctx, next) => {
+        if (!ctx.from) return;
+
+        if (ctx.from.id !== allowedUserId) {
+            console.log(`[Security] Blocked unauthorized access from user ID: ${ctx.from.id}`);
+            return; // Silently ignore as per requirements
+        }
+
+        await next();
+    });
+
+    bot.on('message:text', async (ctx) => {
+        const userMessage = ctx.message.text;
+
+        // Show typing indicator
+        await ctx.replyWithChatAction('typing');
+
+        // Save the incoming user message to the database
+        try { saveMessage("user", userMessage); } catch (e) { console.error("Failed storing user message", e); }
+
+        try {
+            const response = await runAgentLoop(userMessage);
+
+            // Output final response to user
+            await ctx.reply(response);
+
+            // Save the outgoing assistant response to the database
+            try { saveMessage("assistant", response); } catch (e) { console.error("Failed storing assistant message", e); }
+
+        } catch (error) {
+            console.error('[Bot Error] Error processing message:', error);
+            await ctx.reply('Sorry, an error occurred while processing your request.');
+        }
+    });
+
+    bot.on('message:voice', async (ctx) => {
+        try {
+            // Tell the user we are receiving/transcribing audio
+            await ctx.replyWithChatAction('record_voice');
+
+            // 1. Download the voice note from Telegram
+            const file = await ctx.getFile();
+            const filePath = file.file_path;
+
+            if (!filePath) {
+                await ctx.reply("Error: Telegram did not provide a file path for the audio.");
+                return;
+            }
+
+            const fileUrl = `https://api.telegram.org/file/bot${token}/${filePath}`;
+            const response = await axios({
+                method: 'GET',
+                url: fileUrl,
+                responseType: 'arraybuffer'
+            });
+            const audioBuffer = Buffer.from(response.data);
+
+            // 2. Transcribe using Whisper
+            const transcribedText = await transcribeVoice(audioBuffer);
+            console.log(`[Voice] Transcribed Text: ${transcribedText}`);
+
+            // Save transcription to DB
+            try { saveMessage("user", `[Voice Note Transcription]: ${transcribedText}`); } catch (e) { console.error("Failed storing transcribed message", e); }
+
+            // 3. Keep showing chat action while processing Agent Loop
+            await ctx.replyWithChatAction('typing');
+
+            // 4. Run Agent Loop
+            const agentResponse = await runAgentLoop(transcribedText);
+
+            // Save DB response
+            try { saveMessage("assistant", agentResponse); } catch (e) { console.error("Failed storing assistant message", e); }
+
+            // 5. Check if ElevenLabs is configured. If not, reply with text.
+            if (!process.env.ELEVENLABS_API_KEY || process.env.ELEVENLABS_API_KEY.includes('your_elevenlabs_api_key')) {
+                await ctx.reply(`[Agent Voice Unavailable] \n\n${agentResponse}`);
+                return;
+            }
+
+            // 6. Generate Voice TTS using ElevenLabs
+            await ctx.replyWithChatAction('record_voice');
+            const ttsAudioBuffer = await generateVoice(agentResponse);
+
+            // 7. Send the resulting audio buffer as a Voice note to Telegram
+            const inputFile = new InputFile(ttsAudioBuffer, "response.mp3");
+            await ctx.replyWithVoice(inputFile, { caption: agentResponse }); // Optional caption with the text
+
+        } catch (error) {
+            console.error('[Bot Voice Error]', error);
+            await ctx.reply('Sorry, an error occurred while processing your voice note.');
+        }
+
+    });
+
+    activeBotInstance = bot;
+    activeAllowedUserId = allowedUserId;
+
+    return bot;
+}
+
+/**
+ * Sends a message proactively to the user without them messaging first.
+ */
+export async function sendProactiveMessage(text: string, asVoice: boolean = false) {
+    if (!activeBotInstance || !activeAllowedUserId) {
+        console.error('[Bot] Cannot send proactive message: Bot not initialized.');
+        return;
+    }
+
+    try {
+        if (asVoice && process.env.ELEVENLABS_API_KEY && !process.env.ELEVENLABS_API_KEY.includes('your_elevenlabs_api_key')) {
+            console.log(`[Bot] Sending proactive voice note to user...`);
+            const audioBuffer = await generateVoice(text);
+            const inputFile = new InputFile(audioBuffer, "proactive_briefing.mp3");
+            await activeBotInstance.api.sendVoice(activeAllowedUserId, inputFile, { caption: text });
+        } else {
+            console.log(`[Bot] Sending proactive text message to user...`);
+            await activeBotInstance.api.sendMessage(activeAllowedUserId, text);
+        }
+    } catch (e) {
+        console.error('[Bot] Failed to send proactive message:', e);
+    }
+}
