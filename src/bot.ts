@@ -3,6 +3,7 @@ import axios from 'axios';
 import { runAgentLoop } from './agent';
 import { saveMessage } from './db';
 import { transcribeVoice, generateVoice } from './voice';
+import { askGeminiVision } from './subagents';
 
 
 let activeBotInstance: Bot | null = null;
@@ -44,6 +45,57 @@ export function setupBot(token: string, allowedUserId: number) {
         } catch (error) {
             console.error('[Bot Error] Error processing message:', error);
             await ctx.reply('Sorry, an error occurred while processing your request.');
+        }
+    });
+
+    bot.on('message:photo', async (ctx) => {
+        try {
+            await ctx.replyWithChatAction('typing');
+
+            // 1. Get the highest resolution photo (the last one in the array)
+            const photo = ctx.message.photo[ctx.message.photo.length - 1];
+
+            // Note: ctx.getFile() implicitly works on the file_id if we pass it, but standard standard ctx.getFile() gets the current message's file.
+            // Since ctx.getFile() defaults to the right thing, we will use ctx.api.getFile to fetch a specific one
+            const file = await ctx.api.getFile(photo.file_id);
+            const filePath = file.file_path;
+
+            if (!filePath) {
+                await ctx.reply("Error: Telegram did not provide a file path for the image.");
+                return;
+            }
+
+            const fileUrl = `https://api.telegram.org/file/bot${token}/${filePath}`;
+            const response = await axios({
+                method: 'GET',
+                url: fileUrl,
+                responseType: 'arraybuffer'
+            });
+
+            // 2. Convert to base64 Data URI
+            const base64 = Buffer.from(response.data).toString('base64');
+            const dataUri = `data:image/jpeg;base64,${base64}`;
+
+            // 3. Ask Gemini Vision to describe it
+            const prompt = ctx.message.caption || "Please describe everything in this image in extreme detail, reading any text, so the main AI brain can understand it perfectly.";
+            const visionAnalysis = await askGeminiVision(prompt, dataUri);
+
+            console.log(`[Vision] Analysis: ${visionAnalysis}`);
+
+            // 4. Feed the raw analysis into Moonshot (the main brain) so it can respond to the user naturally
+            const combinedPrompt = `[System: The user just sent an image. The Gemini Vision Subagent analyzed it. Gemini's analysis: "${visionAnalysis}"]\n\nUser's question: "${ctx.message.caption || 'What do you think of this image?'}"\n\nPlease respond to the user based on the subagent's analysis.`;
+
+            try { saveMessage("user", `[Sent an image]: ${ctx.message.caption || '<No caption>'}`); } catch (e) { }
+
+            const agentResponse = await runAgentLoop(combinedPrompt);
+
+            await ctx.reply(agentResponse);
+
+            try { saveMessage("assistant", agentResponse); } catch (e) { }
+
+        } catch (error) {
+            console.error('[Bot Image Error]', error);
+            await ctx.reply('Sorry, an error occurred while analyzing your image.');
         }
     });
 

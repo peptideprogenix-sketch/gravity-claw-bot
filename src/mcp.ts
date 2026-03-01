@@ -19,12 +19,12 @@ export async function connectMcpServer(name: string, command: string, args: stri
         const transport = new StdioClientTransport({
             command,
             args,
-            env: process.env // Pass down API keys if the MCP server needs them
+            env: process.env as Record<string, string> // Pass down API keys if the MCP server needs them
         });
 
         const client = new Client(
             { name: `gravity-claw-${name}`, version: '1.0.0' },
-            { capabilities: { tools: {} } }
+            { capabilities: { tools: {} } as any }
         );
 
         await client.connect(transport);
@@ -94,7 +94,7 @@ export async function callMcpTool(prefixedName: string, args: any): Promise<stri
 
         // The MCP SDK returns an array of content blocks (text, images, etc.)
         let output = "";
-        for (const block of result.content) {
+        for (const block of result.content as any[]) {
             if (block.type === 'text') {
                 output += block.text + "\n";
             } else {

@@ -2,6 +2,7 @@ import OpenAI from 'openai';
 import { storeMemory, searchMemories, getRecentMessages } from './db';
 import { executeCommand, readFile, writeFile, listDirectory } from './localTools';
 import { getDynamicMcpTools, callMcpTool } from './mcp';
+import { askCodex, askDeepSeek, askClaudeEmergency } from './subagents';
 
 const openai = new OpenAI({
     apiKey: process.env.MOONSHOT_API_KEY || 'missing_moonshot_key',
@@ -113,6 +114,42 @@ const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
                 required: ['dirPath']
             }
         }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'delegate_to_coder',
+            description: 'Delegate complex coding, script generation, and API design to the OpenAI Codex (GPT) subagent. Pass a highly detailed prompt of what you need coded.',
+            parameters: {
+                type: 'object',
+                properties: { prompt: { type: 'string', description: 'The detailed coding request.' } },
+                required: ['prompt']
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'delegate_to_researcher',
+            description: 'Delegate complex web research, exhaustive analysis, and data breakdowns to the DeepSeek V3 subagent.',
+            parameters: {
+                type: 'object',
+                properties: { prompt: { type: 'string', description: 'The detailed research topic.' } },
+                required: ['prompt']
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'delegate_to_emergency',
+            description: 'Fallback subagent: Anthropic Claude. Use ONLY if primary logic or other subagents fail critically.',
+            parameters: {
+                type: 'object',
+                properties: { prompt: { type: 'string', description: 'The prompt to fallback to.' } },
+                required: ['prompt']
+            }
+        }
     }
 ];
 
@@ -186,6 +223,12 @@ export async function runAgentLoop(userMessage: string): Promise<string> {
                         toolResultContent = await writeFile(args.filePath, args.content);
                     } else if (toolCall.function.name === 'list_directory') {
                         toolResultContent = await listDirectory(args.dirPath);
+                    } else if (toolCall.function.name === 'delegate_to_coder') {
+                        toolResultContent = await askCodex(args.prompt);
+                    } else if (toolCall.function.name === 'delegate_to_researcher') {
+                        toolResultContent = await askDeepSeek(args.prompt);
+                    } else if (toolCall.function.name === 'delegate_to_emergency') {
+                        toolResultContent = await askClaudeEmergency(args.prompt);
                     } else if (toolCall.function.name.startsWith('mcp__')) {
                         // Route requests meant for external MCP connections to the bridge
                         toolResultContent = await callMcpTool(toolCall.function.name, args);
