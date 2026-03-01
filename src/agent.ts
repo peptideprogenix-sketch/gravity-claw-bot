@@ -3,6 +3,7 @@ import { storeMemory, searchMemories, getRecentMessages, getSetting } from './db
 import { executeCommand, readFile, writeFile, listDirectory, deleteFile, searchFiles } from './localTools';
 import { getDynamicMcpTools, callMcpTool } from './mcp';
 import { askCodex, askDeepSeek, askClaudeEmergency } from './subagents';
+import { searchWeb } from './webTools';
 
 const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     {
@@ -172,10 +173,22 @@ const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
                 required: ['dirPath', 'pattern']
             }
         }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'search_web',
+            description: 'Search the live internet for recent news, events, and information not contained in your training data.',
+            parameters: {
+                type: 'object',
+                properties: { query: { type: 'string', description: 'The search query to look up on DuckDuckGo.' } },
+                required: ['query']
+            }
+        }
     }
 ];
 
-export async function runAgentLoop(userMessage: string): Promise<string> {
+export async function runAgentLoop(userMessage: string, onStatusUpdate?: (status: string) => void): Promise<string> {
     const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
         { role: 'system', content: "You are Gravity Claw, a lean and secure personal AI agent. You have access to persistent memory tools. If the user tells you a fact about themselves, ALWAYS use store_memory to save it. If the user asks you about themselves, ALWAYS use search_memory first before guessing." }
     ];
@@ -225,6 +238,10 @@ export async function runAgentLoop(userMessage: string): Promise<string> {
     while (iterations < MAX_ITERATIONS) {
         iterations++;
 
+        if (onStatusUpdate && iterations > 1) {
+            onStatusUpdate(`🧠 Thinking (Iteration ${iterations}/${MAX_ITERATIONS})...`);
+        }
+
         try {
             // Dynamically combine hardcoded local tools with connected MCP Server tools
             const dynamicMcpTools = await getDynamicMcpTools();
@@ -245,6 +262,10 @@ export async function runAgentLoop(userMessage: string): Promise<string> {
                 for (const rawToolCall of message.tool_calls) {
                     const toolCall = rawToolCall as any;
                     console.log(`[Agent] Requesting tool: ${toolCall.function.name}`);
+
+                    if (onStatusUpdate) {
+                        onStatusUpdate(`🛠️ Executing: \`${toolCall.function.name}\``);
+                    }
 
                     let toolResultContent = '';
                     const args = toolCall.function.arguments ? JSON.parse(toolCall.function.arguments) : {};
@@ -275,6 +296,8 @@ export async function runAgentLoop(userMessage: string): Promise<string> {
                         toolResultContent = await deleteFile(args.filePath);
                     } else if (toolCall.function.name === 'search_files') {
                         toolResultContent = await searchFiles(args.dirPath, args.pattern);
+                    } else if (toolCall.function.name === 'search_web') {
+                        toolResultContent = await searchWeb(args.query);
                     } else if (toolCall.function.name === 'delegate_to_coder') {
                         toolResultContent = await askCodex(args.prompt);
                     } else if (toolCall.function.name === 'delegate_to_researcher') {
@@ -286,6 +309,10 @@ export async function runAgentLoop(userMessage: string): Promise<string> {
                         toolResultContent = await callMcpTool(toolCall.function.name, args);
                     } else {
                         toolResultContent = `Error: Unknown tool ${toolCall.function.name}`;
+                    }
+
+                    if (onStatusUpdate) {
+                        onStatusUpdate(`✅ Finished: \`${toolCall.function.name}\``);
                     }
 
                     messages.push({

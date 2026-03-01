@@ -4,6 +4,7 @@ import { runAgentLoop } from './agent';
 import { saveMessage, setSetting } from './db';
 import { transcribeVoice, generateVoice } from './voice';
 import { askGeminiVision } from './subagents';
+const pdfParse = require('pdf-parse');
 
 
 let activeBotInstance: Bot | null = null;
@@ -62,10 +63,21 @@ export function setupBot(token: string, allowedUserId: number) {
         try { saveMessage("user", userMessage); } catch (e) { console.error("Failed storing user message", e); }
 
         try {
-            const response = await runAgentLoop(userMessage);
+            // Send initial placeholder message
+            const statusMsg = await ctx.reply('🧠 Thinking...');
+
+            const onStatusUpdate = async (status: string) => {
+                try {
+                    await ctx.api.editMessageText(ctx.chat.id, statusMsg.message_id, status, { parse_mode: 'Markdown' });
+                } catch (e) {
+                    // Ignore errors (e.g. if the message content hasn't changed)
+                }
+            };
+
+            const response = await runAgentLoop(userMessage, onStatusUpdate);
 
             // Output final response to user
-            await ctx.reply(response);
+            await ctx.api.editMessageText(ctx.chat.id, statusMsg.message_id, response);
 
             // Save the outgoing assistant response to the database
             try { saveMessage("assistant", response); } catch (e) { console.error("Failed storing assistant message", e); }
@@ -115,15 +127,90 @@ export function setupBot(token: string, allowedUserId: number) {
 
             try { saveMessage("user", `[Sent an image]: ${ctx.message.caption || '<No caption>'}`); } catch (e) { }
 
-            const agentResponse = await runAgentLoop(combinedPrompt);
+            const statusMsg = await ctx.reply('🧠 Thinking about the image...');
 
-            await ctx.reply(agentResponse);
+            const onStatusUpdate = async (status: string) => {
+                try {
+                    await ctx.api.editMessageText(ctx.chat.id, statusMsg.message_id, status, { parse_mode: 'Markdown' });
+                } catch (e) { }
+            };
+
+            const agentResponse = await runAgentLoop(combinedPrompt, onStatusUpdate);
+
+            await ctx.api.editMessageText(ctx.chat.id, statusMsg.message_id, agentResponse);
 
             try { saveMessage("assistant", agentResponse); } catch (e) { }
 
         } catch (error) {
             console.error('[Bot Image Error]', error);
             await ctx.reply('Sorry, an error occurred while analyzing your image.');
+        }
+    });
+
+    bot.on('message:document', async (ctx) => {
+        try {
+            await ctx.replyWithChatAction('typing');
+
+            const document = ctx.message.document;
+            if (!document.file_name?.toLowerCase().endsWith('.pdf')) {
+                await ctx.reply("I can currently only parse .pdf documents.");
+                return;
+            }
+
+            const file = await ctx.api.getFile(document.file_id);
+            const filePath = file.file_path;
+
+            if (!filePath) {
+                await ctx.reply("Error: Telegram did not provide a file path for the document.");
+                return;
+            }
+
+            // Download file buffer
+            const fileUrl = `https://api.telegram.org/file/bot${token}/${filePath}`;
+            const response = await axios({
+                method: 'GET',
+                url: fileUrl,
+                responseType: 'arraybuffer'
+            });
+            const pdfBuffer = Buffer.from(response.data);
+
+            const statusMsg = await ctx.reply('📄 Extracting text from PDF...');
+
+            // Parse the PDF
+            const parsedData = await pdfParse(pdfBuffer);
+            const pdfText = parsedData.text;
+
+            if (!pdfText || pdfText.trim().length === 0) {
+                await ctx.api.editMessageText(ctx.chat.id, statusMsg.message_id, "I couldn't extract any text from this PDF. It might be an image-only scan.");
+                return;
+            }
+
+            // Cap the text to keep within reasonable prompt limits (~20k tokens)
+            const maxChars = 80000;
+            const cappedText = pdfText.length > maxChars ? pdfText.substring(0, maxChars) + "\n\n...[TRUNCATED FOR LENGTH]" : pdfText;
+
+            console.log(`[Document] Parsed PDF: ${document.file_name} (${cappedText.length} chars)`);
+
+            const combinedPrompt = `[System: The user just uploaded a PDF document named "${document.file_name}". Extracted Text: "${cappedText}"]\n\nUser's message: "${ctx.message.caption || 'Please summarize this document.'}"\n\nPlease respond to the user based on the document text.`;
+
+            try { saveMessage("user", `[Uploaded PDF: ${document.file_name}]: ${ctx.message.caption || '<No caption>'}`); } catch (e) { }
+
+            const onStatusUpdate = async (status: string) => {
+                try {
+                    await ctx.api.editMessageText(ctx.chat.id, statusMsg.message_id, status, { parse_mode: 'Markdown' });
+                } catch (e) { }
+            };
+
+            await ctx.api.editMessageText(ctx.chat.id, statusMsg.message_id, '🧠 Analyzing document...');
+            const agentResponse = await runAgentLoop(combinedPrompt, onStatusUpdate);
+
+            await ctx.api.editMessageText(ctx.chat.id, statusMsg.message_id, agentResponse);
+
+            try { saveMessage("assistant", agentResponse); } catch (e) { }
+
+        } catch (error) {
+            console.error('[Bot Document Error]', error);
+            await ctx.reply('Sorry, an error occurred while processing your document.');
         }
     });
 
@@ -157,10 +244,18 @@ export function setupBot(token: string, allowedUserId: number) {
             try { saveMessage("user", `[Voice Note Transcription]: ${transcribedText}`); } catch (e) { console.error("Failed storing transcribed message", e); }
 
             // 3. Keep showing chat action while processing Agent Loop
-            await ctx.replyWithChatAction('typing');
+            const statusMsg = await ctx.reply('🧠 Thinking about your voice note...');
+
+            const onStatusUpdate = async (status: string) => {
+                try {
+                    await ctx.api.editMessageText(ctx.chat.id, statusMsg.message_id, status, { parse_mode: 'Markdown' });
+                } catch (e) { }
+            };
 
             // 4. Run Agent Loop
-            const agentResponse = await runAgentLoop(transcribedText);
+            const agentResponse = await runAgentLoop(transcribedText, onStatusUpdate);
+
+            await ctx.api.editMessageText(ctx.chat.id, statusMsg.message_id, agentResponse);
 
             // Save DB response
             try { saveMessage("assistant", agentResponse); } catch (e) { console.error("Failed storing assistant message", e); }
