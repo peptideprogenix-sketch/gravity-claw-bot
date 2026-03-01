@@ -3,7 +3,7 @@ import axios from 'axios';
 
 // Ensure the OpenAI client uses standard OpenAI endpoints for Whisper (moonshot doesnt support it)
 const openai = new OpenAI({
-    apiKey: process.env.OPENAI_API_KEY,
+    apiKey: process.env.OPENAI_API_KEY || 'missing_openai_key',
     // explicitly NOT setting baseURL so it defaults to api.openai.com
 });
 

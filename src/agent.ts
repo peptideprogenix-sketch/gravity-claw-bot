@@ -4,7 +4,7 @@ import { executeCommand, readFile, writeFile, listDirectory } from './localTools
 import { getDynamicMcpTools, callMcpTool } from './mcp';
 
 const openai = new OpenAI({
-    apiKey: process.env.MOONSHOT_API_KEY,
+    apiKey: process.env.MOONSHOT_API_KEY || 'missing_moonshot_key',
     baseURL: 'https://api.moonshot.ai/v1',
 });
 
