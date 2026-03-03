@@ -4,9 +4,11 @@ import { setupDiscord } from './discord';
 import { initDb } from './db';
 import { setupHeartbeat } from './heartbeat';
 import { setupServer } from './server';
+import { loadDynamicSkills } from './dynamicTools';
 
 async function main() {
     initDb();
+    loadDynamicSkills(); // Load user-created skills from data/skills.json
 
     // Boot the Live Canvas Web/WS Server
     setupServer();

@@ -5,6 +5,7 @@ import { saveMessage, setSetting, storeDocumentChunk } from './db';
 import { transcribeVoice, generateVoice } from './voice';
 import { askGeminiVision } from './subagents';
 import { generateEmbedding } from './embeddings';
+import { listDynamicSkills } from './dynamicTools';
 const pdfParse = require('pdf-parse');
 
 
@@ -60,6 +61,11 @@ export function setupBot(token: string, allowedUserId: number) {
     bot.command('canvas', async (ctx) => {
         const domain = process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : `http://localhost:${process.env.PORT || 3000}`;
         await ctx.reply(`🎨 **Live Canvas**\n\nOpen this link to view your interactive Live Canvas in real-time:\n${domain}`, { parse_mode: 'Markdown' });
+    });
+
+    bot.command('skills', async (ctx) => {
+        const skillList = listDynamicSkills();
+        await ctx.reply(`🧰 **Custom Skills Registry**\n\n${skillList}`, { parse_mode: 'Markdown' });
     });
 
     // Handle Inline Keyboard callbacks

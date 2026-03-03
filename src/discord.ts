@@ -1,6 +1,7 @@
 import { Client, GatewayIntentBits, Message } from 'discord.js';
 import { runAgentLoop } from './agent';
 import { saveMessage } from './db';
+import { listDynamicSkills } from './dynamicTools';
 
 let activeDiscordClient: Client | null = null;
 let activeAllowedUserId: string | null = null;
@@ -54,6 +55,12 @@ export async function setupDiscord(token: string, allowedUserIdStr: string) {
         if (userMessage.startsWith('/canvas')) {
             const domain = process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : `http://localhost:${process.env.PORT || 3000}`;
             await message.reply(`🎨 **Live Canvas**\n\nOpen this link to view your interactive Live Canvas in real-time:\n${domain}`);
+            return;
+        }
+
+        if (userMessage.startsWith('/skills')) {
+            const skillList = listDynamicSkills();
+            await message.reply(`🧰 **Custom Skills Registry**\n\n${skillList}`);
             return;
         }
 

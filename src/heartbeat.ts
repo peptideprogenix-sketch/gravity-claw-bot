@@ -26,6 +26,12 @@ export function setupHeartbeat() {
         await triggerProactiveBriefing();
     });
 
+    // 3. Weekly Self-Reflection & Memory Consolidation (Every Sunday at 02:00 AM)
+    cron.schedule('0 2 * * 0', async () => {
+        console.log('[Heartbeat] Firing Weekly Memory Reflection...');
+        await triggerSelfReflection();
+    });
+
     console.log('[Heartbeat] Cron jobs scheduled. Test heartbeat will fire in exactly 1 minute.');
 }
 
@@ -48,5 +54,23 @@ Generate a friendly, concise (2-3 sentences max) proactive morning briefing/chec
         console.log('[Heartbeat] Proactive message sent successfully.');
     } catch (error) {
         console.error('[Heartbeat] Failed to trigger proactive briefing:', error);
+    }
+}
+
+async function triggerSelfReflection() {
+    try {
+        const reflectionPrompt = `[SYSTEM INJECTION: WEEKLY SELF-REFLECTION]
+You are performing a self-improvement cycle. Please:
+1. Use search_memory with broad queries like "user" and "preferences" to review what you know.
+2. Identify any contradictions, outdated info, or gaps.
+3. Use store_memory to update or consolidate key facts.
+4. Do NOT send a message to the user. This is a silent internal process.
+Respond with a very brief internal log of what you reviewed and updated.`;
+
+        console.log('[Heartbeat] Running self-reflection agent loop...');
+        await runAgentLoop(reflectionPrompt);
+        console.log('[Heartbeat] Self-reflection complete.');
+    } catch (error) {
+        console.error('[Heartbeat] Self-reflection failed:', error);
     }
 }

@@ -8,6 +8,7 @@ import { broadcastToCanvas } from './server';
 import { generateEmbedding } from './embeddings';
 import { generateImage } from './image';
 import { runCodeInterpreter } from './sandbox';
+import { getDynamicSkillTools, createDynamicSkill, executeDynamicSkill, listDynamicSkills } from './dynamicTools';
 
 const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     {
@@ -240,6 +241,31 @@ const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
                 required: ['code']
             }
         }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'create_tool',
+            description: 'Create a new persistent custom skill/tool that you can call in future conversations. The skill body is raw JavaScript code that assigns its output to `result`. Args are accessed via the `args` object.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    name: { type: 'string', description: 'Snake_case name for the new skill (e.g., get_stock_price).' },
+                    description: { type: 'string', description: 'Clear description of what this skill does.' },
+                    parameters: { type: 'object', description: 'A JSON Schema properties object describing the skill\'s input parameters (same format as OpenAI tool parameters.properties).' },
+                    code: { type: 'string', description: 'The raw JavaScript function body. Access input args via `args.paramName`. Must assign the return value to `result`.' }
+                },
+                required: ['name', 'description', 'parameters', 'code']
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'list_skills',
+            description: 'List all custom skills you have created and persisted so far.',
+            parameters: { type: 'object', properties: {} }
+        }
     }
 ];
 
@@ -298,9 +324,10 @@ export async function runAgentLoop(userMessage: string, onStatusUpdate?: (status
         }
 
         try {
-            // Dynamically combine hardcoded local tools with connected MCP Server tools
+            // Dynamically combine hardcoded local tools with connected MCP Server tools + custom user-created skills
             const dynamicMcpTools = await getDynamicMcpTools();
-            const allTools = [...tools, ...dynamicMcpTools];
+            const dynamicSkills = getDynamicSkillTools();
+            const allTools = [...tools, ...dynamicMcpTools, ...dynamicSkills];
 
             const response = await dynamicAiClient.chat.completions.create({
                 model: modelId || 'moonshot-v1-8k',
@@ -404,6 +431,18 @@ export async function runAgentLoop(userMessage: string, onStatusUpdate?: (status
                     } else if (toolCall.function.name === 'run_code_interpreter') {
                         toolResultContent = await runCodeInterpreter(args.code);
                         console.log(`[Interpreter] Result: ${toolResultContent}`);
+                    } else if (toolCall.function.name === 'create_tool') {
+                        toolResultContent = createDynamicSkill({
+                            name: args.name,
+                            description: args.description,
+                            parameters: args.parameters,
+                            code: args.code
+                        });
+                    } else if (toolCall.function.name === 'list_skills') {
+                        toolResultContent = listDynamicSkills();
+                    } else if (toolCall.function.name.startsWith('skill__')) {
+                        const skillName = toolCall.function.name.substring('skill__'.length);
+                        toolResultContent = await executeDynamicSkill(skillName, args);
                     } else if (toolCall.function.name.startsWith('mcp__')) {
                         // Route requests meant for external MCP connections to the bridge
                         toolResultContent = await callMcpTool(toolCall.function.name, args);
