@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { setupBot } from './bot';
+import { setupDiscord } from './discord';
 import { initDb } from './db';
 import { setupHeartbeat } from './heartbeat';
 
@@ -10,41 +11,44 @@ async function main() {
     const token = process.env.TELEGRAM_BOT_TOKEN;
     const allowedUserIdStr = process.env.TELEGRAM_ALLOWED_USER_ID;
 
-    // SECURITY RULE #3: Secrets in .env only
-    if (!token) {
-        throw new Error('TELEGRAM_BOT_TOKEN is required in .env');
-    }
+    if (token && allowedUserIdStr) {
+        const allowedUserId = parseInt(allowedUserIdStr, 10);
+        if (isNaN(allowedUserId)) {
+            console.error('[Startup Error] TELEGRAM_ALLOWED_USER_ID must be a valid number');
+        } else {
+            console.log(`[Security] Enforcing strict access for Telegram User ID: ${allowedUserId}`);
+            console.log(`[Security] Telegram Long-Polling started. No web server exposed.`);
 
-    if (!allowedUserIdStr) {
-        throw new Error('TELEGRAM_ALLOWED_USER_ID is required in .env');
-    }
+            const bot = setupBot(token, allowedUserId);
 
-    const allowedUserId = parseInt(allowedUserIdStr, 10);
-    if (isNaN(allowedUserId)) {
-        throw new Error('TELEGRAM_ALLOWED_USER_ID must be a valid number');
-    }
+            bot.catch((err) => {
+                console.error('[Fatal Telegram Error]', err);
+            });
 
-    if (!process.env.MOONSHOT_API_KEY) {
-        throw new Error('MOONSHOT_API_KEY is required in .env');
-    }
-
-    console.log('Starting Gravity Claw Level 1...');
-    console.log(`[Security] Enforcing strict access for Telegram User ID: ${allowedUserId}`);
-    console.log(`[Security] Telegram Long-Polling started. No web server exposed.`);
-
-    const bot = setupBot(token, allowedUserId);
-
-    // Catch-all error handler
-    bot.catch((err) => {
-        console.error('[Fatal Bot Error]', err);
-    });
-
-    await bot.start({
-        onStart: (botInfo) => {
-            console.log(`Bot successfully started as @${botInfo.username}`);
-            setupHeartbeat();
+            bot.start({
+                onStart: (botInfo) => {
+                    console.log(`[Telegram] Bot successfully started as @${botInfo.username}`);
+                    // Only start heartbeat cron jobs after at least one bot system is up
+                    setupHeartbeat();
+                }
+            }).catch(console.error);
         }
-    });
+    } else {
+        console.log('[Startup Warning] Telegram credentials missing. Skipping Telegram bot initialization.');
+    }
+
+    // DISCORD INITIALIZATION
+    const discordToken = process.env.DISCORD_BOT_TOKEN;
+    const discordAllowedUserId = process.env.DISCORD_ALLOWED_USER_ID;
+
+    if (discordToken && discordAllowedUserId) {
+        console.log(`[Security] Enforcing strict access for Discord User ID: ${discordAllowedUserId}`);
+        setupDiscord(discordToken, discordAllowedUserId).catch(err => {
+            console.error('[Startup Error] Failed to initialize Discord client.', err);
+        });
+    } else {
+        console.log('[Startup Warning] Discord credentials missing. Skipping Discord bot initialization.');
+    }
 }
 
 main().catch(console.error);

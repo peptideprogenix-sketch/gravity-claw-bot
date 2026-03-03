@@ -1,0 +1,82 @@
+import { Client, GatewayIntentBits, Message } from 'discord.js';
+import { runAgentLoop } from './agent';
+import { saveMessage } from './db';
+
+let activeDiscordClient: Client | null = null;
+let activeAllowedUserId: string | null = null;
+
+export async function setupDiscord(token: string, allowedUserIdStr: string) {
+    const client = new Client({
+        intents: [
+            GatewayIntentBits.Guilds,
+            GatewayIntentBits.GuildMessages,
+            GatewayIntentBits.MessageContent,
+            GatewayIntentBits.DirectMessages,
+        ]
+    });
+
+    client.on('ready', () => {
+        console.log(`[Discord] Logged in as ${client.user?.tag}!`);
+    });
+
+    client.on('messageCreate', async (message: Message) => {
+        // Ignore bot messages
+        if (message.author.bot) return;
+
+        // Security Rule #1: strict whitelist checking
+        if (message.author.id !== allowedUserIdStr) {
+            console.log(`[Discord Security] Ignored message from unauthorized user ID: ${message.author.id}`);
+            return;
+        }
+
+        const userMessage = message.content;
+        if (!userMessage.trim() && message.attachments.size === 0) return;
+
+        // Note: For now, we only handle strictly text. Discord attachments/voice would need separate routing like Telegram.
+        try {
+            saveMessage("user", `[Discord] ${userMessage}`);
+        } catch (e) {
+            console.error("[Discord] Failed storing user message", e);
+        }
+
+        try {
+            // Send initial placeholder message
+            const statusMsg = await message.reply('🧠 Thinking...');
+
+            // Real-time State Streaming UI for Discord
+            const onStatusUpdate = async (status: string) => {
+                try {
+                    await statusMsg.edit(status);
+                } catch (e) {
+                    // Ignore minor edit errors (e.g., rate limits or identical content)
+                }
+            };
+
+            const response = await runAgentLoop(userMessage, onStatusUpdate);
+
+            // Output final response to user
+            await statusMsg.edit(response);
+
+            try {
+                saveMessage("assistant", `[Discord] ${response}`);
+            } catch (e) {
+                console.error("[Discord] Failed storing assistant message", e);
+            }
+
+        } catch (error) {
+            console.error('[Discord Error] Error processing message:', error);
+            await message.reply('Sorry, an error occurred while processing your request on Discord.');
+        }
+    });
+
+    try {
+        await client.login(token);
+        activeDiscordClient = client;
+        activeAllowedUserId = allowedUserIdStr;
+        console.log(`[Discord] Bot initialization complete.`);
+    } catch (err) {
+        console.error(`[Fatal Discord Error] Could not login:`, err);
+    }
+
+    return client;
+}
