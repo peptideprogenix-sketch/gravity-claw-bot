@@ -4,6 +4,7 @@ import { executeCommand, readFile, writeFile, listDirectory, deleteFile, searchF
 import { getDynamicMcpTools, callMcpTool } from './mcp';
 import { askCodex, askDeepSeek, askClaudeEmergency } from './subagents';
 import { searchWeb } from './webTools';
+import { broadcastToCanvas } from './server';
 
 const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     {
@@ -185,6 +186,18 @@ const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
                 required: ['query']
             }
         }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'update_canvas',
+            description: 'Push interactive UI components (HTML/JS/CSS) to the user\'s Live Canvas website in real-time. Use this to render rich charts, forms, data tables, or mini-apps. Ensure you wrap your UI in Tailwind classes for styling.',
+            parameters: {
+                type: 'object',
+                properties: { htmlPayload: { type: 'string', description: 'The raw HTML string of the widget or UI component. Can include <script> tags for Chart.js or interactive logic.' } },
+                required: ['htmlPayload']
+            }
+        }
     }
 ];
 
@@ -304,6 +317,9 @@ export async function runAgentLoop(userMessage: string, onStatusUpdate?: (status
                         toolResultContent = await askDeepSeek(args.prompt);
                     } else if (toolCall.function.name === 'delegate_to_emergency') {
                         toolResultContent = await askClaudeEmergency(args.prompt);
+                    } else if (toolCall.function.name === 'update_canvas') {
+                        broadcastToCanvas('html_update', args.htmlPayload);
+                        toolResultContent = "Canvas successfully updated with the HTML payload.";
                     } else if (toolCall.function.name.startsWith('mcp__')) {
                         // Route requests meant for external MCP connections to the bridge
                         toolResultContent = await callMcpTool(toolCall.function.name, args);

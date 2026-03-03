@@ -38,6 +38,11 @@ export function setupBot(token: string, allowedUserId: number) {
         await ctx.reply('Select your Primary Brain:', { reply_markup: keyboard });
     });
 
+    bot.command('canvas', async (ctx) => {
+        const domain = process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : `http://localhost:${process.env.PORT || 3000}`;
+        await ctx.reply(`🎨 **Live Canvas**\n\nOpen this link to view your interactive Live Canvas in real-time:\n${domain}`, { parse_mode: 'Markdown' });
+    });
+
     // Handle Inline Keyboard callbacks
     bot.on('callback_query:data', async (ctx) => {
         if (ctx.callbackQuery.data.startsWith('setmodel_')) {

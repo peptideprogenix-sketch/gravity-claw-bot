@@ -32,6 +32,12 @@ export async function setupDiscord(token: string, allowedUserIdStr: string) {
         const userMessage = message.content;
         if (!userMessage.trim() && message.attachments.size === 0) return;
 
+        if (userMessage.startsWith('/canvas')) {
+            const domain = process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : `http://localhost:${process.env.PORT || 3000}`;
+            await message.reply(`🎨 **Live Canvas**\n\nOpen this link to view your interactive Live Canvas in real-time:\n${domain}`);
+            return;
+        }
+
         // Note: For now, we only handle strictly text. Discord attachments/voice would need separate routing like Telegram.
         try {
             saveMessage("user", `[Discord] ${userMessage}`);

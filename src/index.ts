@@ -3,9 +3,13 @@ import { setupBot } from './bot';
 import { setupDiscord } from './discord';
 import { initDb } from './db';
 import { setupHeartbeat } from './heartbeat';
+import { setupServer } from './server';
 
 async function main() {
     initDb();
+
+    // Boot the Live Canvas Web/WS Server
+    setupServer();
 
 
     const token = process.env.TELEGRAM_BOT_TOKEN;
