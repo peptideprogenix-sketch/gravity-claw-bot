@@ -6,6 +6,7 @@ import { getActiveAlerts, markAlertTriggered, evaluateCondition } from './alerts
 import { getCryptoPrice } from './feeds';
 import { getRecentMessages, storeMemory, getSetting, setSetting } from './db';
 import { generateEmbedding } from './embeddings';
+import { getDueReminders, markReminderFired } from './reminders';
 
 /**
  * Initializes the cron jobs that give Gravity Claw its heartbeat.
@@ -39,6 +40,17 @@ export function setupHeartbeat() {
 
     // 4. Background Task Queue Drainer (Every minute)
     cron.schedule('* * * * *', async () => {
+        // -- Fire due reminders --
+        const dueReminders = getDueReminders();
+        for (const reminder of dueReminders) {
+            try {
+                await sendProactiveMessage(`⏰ **Reminder:** ${reminder.message}`);
+                markReminderFired(reminder.id);
+                console.log(`[Reminders] Fired reminder ${reminder.id}: "${reminder.message}"`);
+            } catch (e: any) {
+                console.error(`[Reminders] Failed to fire reminder ${reminder.id}:`, e.message);
+            }
+        }
         // -- Run alert evaluator --
         const activeAlerts = getActiveAlerts();
         for (const alert of activeAlerts) {

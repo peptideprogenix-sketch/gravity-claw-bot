@@ -16,6 +16,9 @@ import { getCryptoPrice, getRssFeed, checkPageChange } from './feeds';
 import { loadProfile, updateProfile, getProfileSnapshot, formatProfile } from './profile';
 import { getActivePersona, setActivePersona, listPersonas, PERSONAS } from './personas';
 import { listPullRequests, getPullRequest, createIssue, listCommits, searchCode } from './github';
+import { sendEmail, draftEmail } from './email';
+import { createReminder, listReminders, deleteReminder, formatReminders } from './reminders';
+import { createNote, listNotes, searchNotes, deleteNote, formatNotesList } from './notes';
 
 const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     {
@@ -521,8 +524,120 @@ const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
                 required: ['query']
             }
         }
+    },
+    // ─── EMAIL ───────────────────────────────────────────────────────────────
+    {
+        type: 'function',
+        function: {
+            name: 'send_email',
+            description: 'Send an email via SMTP. Requires SMTP_HOST, SMTP_USER, SMTP_PASS env vars.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    to: { type: 'string', description: 'Recipient email address.' },
+                    subject: { type: 'string', description: 'Email subject line.' },
+                    body: { type: 'string', description: 'Email body text.' },
+                    cc: { type: 'string', description: 'Optional CC email address.' }
+                },
+                required: ['to', 'subject', 'body']
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'draft_email',
+            description: 'Preview an email draft before sending — shows the composed email without sending it.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    to: { type: 'string' },
+                    subject: { type: 'string' },
+                    body: { type: 'string' },
+                    cc: { type: 'string' }
+                },
+                required: ['to', 'subject', 'body']
+            }
+        }
+    },
+    // ─── REMINDERS ───────────────────────────────────────────────────────────
+    {
+        type: 'function',
+        function: {
+            name: 'set_reminder',
+            description: 'Set a timed reminder. The agent will fire a proactive message at the specified time. Use ISO 8601 format for fireAt (e.g. "2025-06-01T09:00:00").',
+            parameters: {
+                type: 'object',
+                properties: {
+                    message: { type: 'string', description: 'The reminder message to send when it fires.' },
+                    fireAt: { type: 'string', description: 'ISO 8601 timestamp for when to fire the reminder.' }
+                },
+                required: ['message', 'fireAt']
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'list_reminders',
+            description: 'List all pending (not yet fired) reminders.',
+            parameters: { type: 'object', properties: {} }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'delete_reminder',
+            description: 'Delete a reminder by its ID.',
+            parameters: {
+                type: 'object',
+                properties: { reminderId: { type: 'string', description: 'The reminder ID to delete.' } },
+                required: ['reminderId']
+            }
+        }
+    },
+    // ─── NOTES ───────────────────────────────────────────────────────────────
+    {
+        type: 'function',
+        function: {
+            name: 'create_note',
+            description: 'Create a structured note with a title, content, and optional tags.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    title: { type: 'string', description: 'Note title.' },
+                    content: { type: 'string', description: 'Note content.' },
+                    tags: { type: 'array', items: { type: 'string' }, description: 'Optional tags for organization.' }
+                },
+                required: ['title', 'content']
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'list_notes',
+            description: 'List the most recent notes.',
+            parameters: {
+                type: 'object',
+                properties: { limit: { type: 'number', description: 'Max number to return (default 10).' } }
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'search_notes',
+            description: 'Search notes by keywords or tags.',
+            parameters: {
+                type: 'object',
+                properties: { query: { type: 'string', description: 'Search query (matches title, content, or tags).' } },
+                required: ['query']
+            }
+        }
     }
 ];
+
 
 /** 
  * Helper used by plan_and_execute: runs a single named tool with the given args 
@@ -733,6 +848,28 @@ export async function runAgentLoop(userMessage: string, onStatusUpdate?: (status
                         });
                     } else if (toolCall.function.name === 'list_skills') {
                         toolResultContent = listDynamicSkills();
+                    } else if (toolCall.function.name === 'send_email') {
+                        toolResultContent = await sendEmail({ to: args.to, subject: args.subject, body: args.body, cc: args.cc });
+                    } else if (toolCall.function.name === 'draft_email') {
+                        toolResultContent = draftEmail({ to: args.to, subject: args.subject, body: args.body, cc: args.cc });
+                    } else if (toolCall.function.name === 'set_reminder') {
+                        const r = createReminder(args.message, args.fireAt);
+                        const when = new Date(args.fireAt).toLocaleString();
+                        toolResultContent = `Reminder [${r.id}] set! I'll remind you: "${r.message}" at ${when}.`;
+                    } else if (toolCall.function.name === 'list_reminders') {
+                        toolResultContent = formatReminders();
+                    } else if (toolCall.function.name === 'delete_reminder') {
+                        const ok = deleteReminder(args.reminderId);
+                        toolResultContent = ok ? `Reminder ${args.reminderId} deleted.` : `Reminder ${args.reminderId} not found.`;
+                    } else if (toolCall.function.name === 'create_note') {
+                        const note = createNote(args.title, args.content, args.tags || []);
+                        toolResultContent = `Note [${note.id}] created: "${note.title}"${note.tags.length ? ` [${note.tags.join(', ')}]` : ''}`;
+                    } else if (toolCall.function.name === 'list_notes') {
+                        const notes = listNotes(args.limit || 10);
+                        toolResultContent = formatNotesList(notes);
+                    } else if (toolCall.function.name === 'search_notes') {
+                        const results = searchNotes(args.query);
+                        toolResultContent = results.length > 0 ? `Found ${results.length} note(s):\n${formatNotesList(results)}` : 'No notes found matching that query.';
                     } else if (toolCall.function.name.startsWith('skill__')) {
                         const skillName = toolCall.function.name.substring('skill__'.length);
                         toolResultContent = await executeDynamicSkill(skillName, args);

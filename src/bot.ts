@@ -8,6 +8,8 @@ import { generateEmbedding } from './embeddings';
 import { listDynamicSkills } from './dynamicTools';
 import { PERSONAS, setActivePersona } from './personas';
 import { formatProfile } from './profile';
+import { formatNotesList, listNotes } from './notes';
+import { formatReminders } from './reminders';
 const pdfParse = require('pdf-parse');
 
 
@@ -73,6 +75,17 @@ export function setupBot(token: string, allowedUserId: number) {
     bot.command('profile', async (ctx) => {
         const profile = formatProfile();
         await ctx.reply(`📊 **Your Profile**\n\n${profile}`, { parse_mode: 'Markdown' });
+    });
+
+    bot.command('notes', async (ctx) => {
+        const notes = listNotes(10);
+        const formatted = formatNotesList(notes);
+        await ctx.reply(`📝 **Recent Notes**\n\n${formatted}`, { parse_mode: 'Markdown' });
+    });
+
+    bot.command('reminders', async (ctx) => {
+        const formatted = formatReminders();
+        await ctx.reply(`⏰ **Pending Reminders**\n\n${formatted}`, { parse_mode: 'Markdown' });
     });
 
     bot.command('persona', async (ctx) => {

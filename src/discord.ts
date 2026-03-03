@@ -4,6 +4,8 @@ import { saveMessage } from './db';
 import { listDynamicSkills } from './dynamicTools';
 import { setActivePersona, listPersonas } from './personas';
 import { formatProfile } from './profile';
+import { formatNotesList, listNotes } from './notes';
+import { formatReminders } from './reminders';
 
 let activeDiscordClient: Client | null = null;
 let activeAllowedUserId: string | null = null;
@@ -68,6 +70,17 @@ export async function setupDiscord(token: string, allowedUserIdStr: string) {
 
         if (userMessage.startsWith('/profile')) {
             await message.reply(`📊 **Your Profile**\n\n${formatProfile()}`);
+            return;
+        }
+
+        if (userMessage.startsWith('/notes')) {
+            const notes = listNotes(10);
+            await message.reply(`📝 **Recent Notes**\n\n${formatNotesList(notes)}`);
+            return;
+        }
+
+        if (userMessage.startsWith('/reminders')) {
+            await message.reply(`⏰ **Pending Reminders**\n\n${formatReminders()}`);
             return;
         }
 
