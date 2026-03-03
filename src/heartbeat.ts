@@ -1,6 +1,7 @@
 import cron from 'node-cron';
 import { runAgentLoop } from './agent';
 import { sendProactiveMessage } from './bot';
+import { getPendingTasks, markTaskRunning, markTaskDone, markTaskFailed } from './taskQueue';
 
 /**
  * Initializes the cron jobs that give Gravity Claw its heartbeat.
@@ -30,6 +31,24 @@ export function setupHeartbeat() {
     cron.schedule('0 2 * * 0', async () => {
         console.log('[Heartbeat] Firing Weekly Memory Reflection...');
         await triggerSelfReflection();
+    });
+
+    // 4. Background Task Queue Drainer (Every minute)
+    cron.schedule('* * * * *', async () => {
+        const pending = getPendingTasks();
+        for (const task of pending) {
+            markTaskRunning(task.id);
+            console.log(`[TaskQueue] Processing task ${task.id}: "${task.goal}"`);
+            try {
+                const result = await runAgentLoop(task.goal);
+                markTaskDone(task.id, result);
+                // Proactively notify the user that their queued task is done
+                await sendProactiveMessage(`✅ Background task \`${task.id}\` complete!\n\n${result.substring(0, 2000)}`);
+            } catch (err: any) {
+                markTaskFailed(task.id, err.message);
+                console.error(`[TaskQueue] Task ${task.id} failed:`, err);
+            }
+        }
     });
 
     console.log('[Heartbeat] Cron jobs scheduled. Test heartbeat will fire in exactly 1 minute.');

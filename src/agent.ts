@@ -9,6 +9,8 @@ import { generateEmbedding } from './embeddings';
 import { generateImage } from './image';
 import { runCodeInterpreter } from './sandbox';
 import { getDynamicSkillTools, createDynamicSkill, executeDynamicSkill, listDynamicSkills } from './dynamicTools';
+import { createExecutionPlan, SubTask } from './planner';
+import { enqueueTask, getTaskStatus } from './taskQueue';
 
 const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     {
@@ -266,8 +268,91 @@ const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
             description: 'List all custom skills you have created and persisted so far.',
             parameters: { type: 'object', properties: {} }
         }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'plan_and_execute',
+            description: 'For COMPLEX multi-step goals, use this to automatically create a structured execution plan and run all sub-tasks. Independent tasks run in parallel. Use this when the goal requires 3+ distinct actions.',
+            parameters: {
+                type: 'object',
+                properties: { goal: { type: 'string', description: 'The complete high-level goal to plan and execute.' } },
+                required: ['goal']
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'spawn_agent',
+            description: 'Spawn a fresh AI sub-agent with a custom persona and goal. The sub-agent has access to all tools. Use this to create specialised agents (e.g. a Security Auditor or Legal Reviewer).',
+            parameters: {
+                type: 'object',
+                properties: {
+                    persona: { type: 'string', description: 'A system prompt describing the sub-agent persona (e.g. "You are an expert security researcher...").' },
+                    task: { type: 'string', description: 'The specific task for the sub-agent to complete.' }
+                },
+                required: ['persona', 'task']
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'queue_task',
+            description: 'Queue a long-running background task. Returns a task ID. The task will be processed in the background and you will be notified when complete.',
+            parameters: {
+                type: 'object',
+                properties: { goal: { type: 'string', description: 'The background task goal to enqueue.' } },
+                required: ['goal']
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'get_task_status',
+            description: 'Check the status and result of a previously queued background task by its task ID.',
+            parameters: {
+                type: 'object',
+                properties: { taskId: { type: 'string', description: 'The task ID returned from queue_task.' } },
+                required: ['taskId']
+            }
+        }
     }
 ];
+
+/** 
+ * Helper used by plan_and_execute: runs a single named tool with the given args 
+ * and returns its string result. This allows parallel execution of sub-tasks.
+ */
+async function runToolByName(toolName: string, args: Record<string, any>): Promise<string> {
+    try {
+        if (toolName === 'search_web') return await searchWeb(args.query);
+        if (toolName === 'execute_command') return await executeCommand(args.command);
+        if (toolName === 'read_file') return await readFile(args.filePath);
+        if (toolName === 'write_file') return await writeFile(args.filePath, args.content);
+        if (toolName === 'list_directory') return await listDirectory(args.dirPath);
+        if (toolName === 'run_code_interpreter') return await runCodeInterpreter(args.code);
+        if (toolName === 'generate_image') return await generateImage(args.prompt);
+        if (toolName === 'store_memory') {
+            const vec = await generateEmbedding(args.content).catch(() => undefined);
+            storeMemory(args.content, vec);
+            return 'Memory stored.';
+        }
+        if (toolName === 'search_memory') {
+            const vec = await generateEmbedding(args.query).catch(() => null);
+            if (vec) {
+                const results = searchSemanticMemories(vec);
+                return results.map(r => r.content).join('\n') || 'No memories found.';
+            }
+            return searchMemories(args.query).map(r => r.content).join('\n') || 'No memories found.';
+        }
+        return `Tool "${toolName}" not available in plan executor.`;
+    } catch (e: any) {
+        return `Tool "${toolName}" failed: ${e.message}`;
+    }
+}
 
 export async function runAgentLoop(userMessage: string, onStatusUpdate?: (status: string) => void): Promise<string> {
     const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
@@ -443,6 +528,74 @@ export async function runAgentLoop(userMessage: string, onStatusUpdate?: (status
                     } else if (toolCall.function.name.startsWith('skill__')) {
                         const skillName = toolCall.function.name.substring('skill__'.length);
                         toolResultContent = await executeDynamicSkill(skillName, args);
+                    } else if (toolCall.function.name === 'plan_and_execute') {
+                        try {
+                            if (onStatusUpdate) onStatusUpdate('📐 Creating execution plan...');
+                            const plan = await createExecutionPlan(args.goal);
+                            const taskResults: Record<string, string> = {};
+
+                            // Topological execution: run tasks respecting dependencies
+                            const remaining = [...plan.tasks];
+                            let iteration = 0;
+                            while (remaining.length > 0 && iteration < 10) {
+                                iteration++;
+                                // Find tasks whose dependencies are all satisfied
+                                const ready = remaining.filter(t =>
+                                    t.dependsOn.every(dep => dep in taskResults)
+                                );
+                                if (ready.length === 0) break; // circular dependency guard
+
+                                if (onStatusUpdate) onStatusUpdate(`⚡ Running ${ready.length} parallel task(s)...`);
+
+                                // Execute ready tasks in parallel
+                                const results = await Promise.allSettled(
+                                    ready.map(async (task: SubTask) => {
+                                        const result = await runToolByName(task.tool, task.args);
+                                        return { id: task.id, result };
+                                    })
+                                );
+
+                                for (const res of results) {
+                                    if (res.status === 'fulfilled') {
+                                        taskResults[res.value.id] = res.value.result;
+                                    }
+                                }
+
+                                // Remove completed tasks
+                                const doneIds = new Set(ready.map(t => t.id));
+                                remaining.splice(0, remaining.length, ...remaining.filter(t => !doneIds.has(t.id)));
+                            }
+
+                            const summary = Object.entries(taskResults)
+                                .map(([id, result]) => `[${id}]: ${result.substring(0, 300)}`)
+                                .join('\n\n');
+
+                            toolResultContent = `Plan executed with ${Object.keys(taskResults).length}/${plan.tasks.length} tasks:\n\n${summary}`;
+                        } catch (e: any) {
+                            toolResultContent = `Plan-and-Execute failed: ${e.message}`;
+                        }
+                    } else if (toolCall.function.name === 'spawn_agent') {
+                        if (onStatusUpdate) onStatusUpdate(`🤖 Spawning sub-agent...`);
+                        // Run a fresh isolated agent loop with the given persona injected as a system message
+                        const spawnedResult = await runAgentLoop(
+                            `[SYSTEM PERSONA OVERRIDE: ${args.persona}]\n\nYour task: ${args.task}`,
+                            onStatusUpdate
+                        );
+                        toolResultContent = `Sub-agent result:\n${spawnedResult}`;
+                    } else if (toolCall.function.name === 'queue_task') {
+                        const taskId = enqueueTask(args.goal);
+                        toolResultContent = `Task queued successfully with ID: ${taskId}. It will be processed in the background. Use get_task_status with this ID to check progress.`;
+                    } else if (toolCall.function.name === 'get_task_status') {
+                        const task = getTaskStatus(args.taskId);
+                        if (!task) {
+                            toolResultContent = `No task found with ID: ${args.taskId}`;
+                        } else if (task.status === 'done') {
+                            toolResultContent = `Task ${task.id} is complete!\nResult: ${task.result}`;
+                        } else if (task.status === 'failed') {
+                            toolResultContent = `Task ${task.id} failed.\nError: ${task.error}`;
+                        } else {
+                            toolResultContent = `Task ${task.id} is ${task.status}. Goal: "${task.goal}"\nCreated: ${task.createdAt}`;
+                        }
                     } else if (toolCall.function.name.startsWith('mcp__')) {
                         // Route requests meant for external MCP connections to the bridge
                         toolResultContent = await callMcpTool(toolCall.function.name, args);
