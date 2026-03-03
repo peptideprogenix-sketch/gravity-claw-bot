@@ -11,6 +11,8 @@ import { runCodeInterpreter } from './sandbox';
 import { getDynamicSkillTools, createDynamicSkill, executeDynamicSkill, listDynamicSkills } from './dynamicTools';
 import { createExecutionPlan, SubTask } from './planner';
 import { enqueueTask, getTaskStatus } from './taskQueue';
+import { createAlert, listAlerts, deleteAlert } from './alerts';
+import { getCryptoPrice, getRssFeed, checkPageChange } from './feeds';
 
 const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     {
@@ -319,6 +321,85 @@ const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
                 required: ['taskId']
             }
         }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'set_alert',
+            description: 'Create a persistent real-time alert. The condition is a JS expression evaluated against data from the source (e.g. crypto price). Examples: dataSource="crypto:bitcoin", condition="price < 50000".',
+            parameters: {
+                type: 'object',
+                properties: {
+                    name: { type: 'string', description: 'A short name for this alert (e.g. "BTC dip alert").' },
+                    dataSource: { type: 'string', description: 'Data source identifier. Formats: "crypto:<coin-id>", "rss:<url>", "page:<url>".' },
+                    condition: { type: 'string', description: 'JS expression evaluated against fetch data. For crypto: access `price`, `change24h`. Evaluates to true = fire.' },
+                    message: { type: 'string', description: 'Notification message to send when alert fires. Can reference data like "BTC is now ${{price}}".' }
+                },
+                required: ['name', 'dataSource', 'condition', 'message']
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'list_alerts',
+            description: 'List all configured real-time alerts.',
+            parameters: { type: 'object', properties: {} }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'delete_alert',
+            description: 'Delete a real-time alert by its ID.',
+            parameters: {
+                type: 'object',
+                properties: { alertId: { type: 'string', description: 'The alert ID to delete.' } },
+                required: ['alertId']
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'get_crypto_price',
+            description: 'Get the current price and 24h change of a cryptocurrency from CoinGecko (free, no API key needed). Use the CoinGecko coin ID (e.g. "bitcoin", "ethereum", "solana").',
+            parameters: {
+                type: 'object',
+                properties: { coinId: { type: 'string', description: 'The CoinGecko coin ID (e.g. bitcoin, ethereum, solana).' } },
+                required: ['coinId']
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'get_rss_feed',
+            description: 'Fetch and read the latest headlines from any RSS feed URL.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    url: { type: 'string', description: 'The RSS feed URL to read.' },
+                    limit: { type: 'number', description: 'Max number of items to return (default 5).' }
+                },
+                required: ['url']
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'check_page',
+            description: 'Monitor a webpage for content changes. Returns a hash. If called again with the previous hash, it reports whether the page has changed.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    url: { type: 'string', description: 'The page URL to check.' },
+                    previousHash: { type: 'string', description: 'Optional. Hash from a previous check to detect changes.' }
+                },
+                required: ['url']
+            }
+        }
     }
 ];
 
@@ -528,6 +609,30 @@ export async function runAgentLoop(userMessage: string, onStatusUpdate?: (status
                     } else if (toolCall.function.name.startsWith('skill__')) {
                         const skillName = toolCall.function.name.substring('skill__'.length);
                         toolResultContent = await executeDynamicSkill(skillName, args);
+                    } else if (toolCall.function.name === 'set_alert') {
+                        const alert = createAlert({ name: args.name, dataSource: args.dataSource, condition: args.condition, message: args.message });
+                        toolResultContent = `Alert "${alert.name}" created with ID: ${alert.id}. It will be checked every minute.`;
+                    } else if (toolCall.function.name === 'list_alerts') {
+                        const alerts = listAlerts();
+                        if (alerts.length === 0) {
+                            toolResultContent = 'No alerts configured.';
+                        } else {
+                            toolResultContent = alerts.map(a =>
+                                `[${a.id}] ${a.name} | source: ${a.dataSource} | condition: ${a.condition} | ${a.active ? '🟢 active' : '🔴 inactive'} | last triggered: ${a.lastTriggered || 'never'}`
+                            ).join('\n');
+                        }
+                    } else if (toolCall.function.name === 'delete_alert') {
+                        const deleted = deleteAlert(args.alertId);
+                        toolResultContent = deleted ? `Alert ${args.alertId} deleted.` : `Alert ${args.alertId} not found.`;
+                    } else if (toolCall.function.name === 'get_crypto_price') {
+                        const data = await getCryptoPrice(args.coinId);
+                        toolResultContent = `${data.name.toUpperCase()} price: $${data.price.toLocaleString()} USD | 24h change: ${data.change24h.toFixed(2)}%`;
+                    } else if (toolCall.function.name === 'get_rss_feed') {
+                        const items = await getRssFeed(args.url, args.limit || 5);
+                        toolResultContent = items.map((i, n) => `${n + 1}. ${i.title}\n   ${i.link}`).join('\n\n') || 'No items found.';
+                    } else if (toolCall.function.name === 'check_page') {
+                        const result = await checkPageChange(args.url, args.previousHash);
+                        toolResultContent = `Page hash: ${result.hash} | Content length: ${result.contentLength} bytes | Changed: ${result.changed ? 'YES ⚠️' : 'No'}`;
                     } else if (toolCall.function.name === 'plan_and_execute') {
                         try {
                             if (onStatusUpdate) onStatusUpdate('📐 Creating execution plan...');

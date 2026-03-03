@@ -2,6 +2,8 @@ import cron from 'node-cron';
 import { runAgentLoop } from './agent';
 import { sendProactiveMessage } from './bot';
 import { getPendingTasks, markTaskRunning, markTaskDone, markTaskFailed } from './taskQueue';
+import { getActiveAlerts, markAlertTriggered, evaluateCondition } from './alerts';
+import { getCryptoPrice } from './feeds';
 
 /**
  * Initializes the cron jobs that give Gravity Claw its heartbeat.
@@ -35,6 +37,30 @@ export function setupHeartbeat() {
 
     // 4. Background Task Queue Drainer (Every minute)
     cron.schedule('* * * * *', async () => {
+        // -- Run alert evaluator --
+        const activeAlerts = getActiveAlerts();
+        for (const alert of activeAlerts) {
+            try {
+                let context: Record<string, any> = {};
+                if (alert.dataSource.startsWith('crypto:')) {
+                    const coinId = alert.dataSource.substring('crypto:'.length);
+                    const data = await getCryptoPrice(coinId);
+                    context = { price: data.price, change24h: data.change24h, name: data.name };
+                }
+                // (page: and rss: triggers would be added similarly)
+                if (Object.keys(context).length > 0 && evaluateCondition(alert.condition, context)) {
+                    // Replace {{variable}} in message template
+                    const msg = alert.message.replace(/\{\{(\w+)\}\}/g, (_: string, key: string) => String(context[key] ?? ''));
+                    console.log(`[Alerts] 🔔 Alert "${alert.name}" fired!`);
+                    await sendProactiveMessage(`🔔 **Alert: ${alert.name}**\n\n${msg}`);
+                    markAlertTriggered(alert.id);
+                }
+            } catch (e: any) {
+                console.error(`[Alerts] Error evaluating alert ${alert.id}:`, e.message);
+            }
+        }
+
+        // -- Drain task queue --
         const pending = getPendingTasks();
         for (const task of pending) {
             markTaskRunning(task.id);
@@ -42,7 +68,6 @@ export function setupHeartbeat() {
             try {
                 const result = await runAgentLoop(task.goal);
                 markTaskDone(task.id, result);
-                // Proactively notify the user that their queued task is done
                 await sendProactiveMessage(`✅ Background task \`${task.id}\` complete!\n\n${result.substring(0, 2000)}`);
             } catch (err: any) {
                 markTaskFailed(task.id, err.message);

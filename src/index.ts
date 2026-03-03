@@ -3,8 +3,10 @@ import { setupBot } from './bot';
 import { setupDiscord } from './discord';
 import { initDb } from './db';
 import { setupHeartbeat } from './heartbeat';
-import { setupServer } from './server';
+import { setupServer, setWebhookHandler } from './server';
 import { loadDynamicSkills } from './dynamicTools';
+import { runAgentLoop } from './agent';
+import { sendProactiveMessage } from './bot';
 
 async function main() {
     initDb();
@@ -12,6 +14,13 @@ async function main() {
 
     // Boot the Live Canvas Web/WS Server
     setupServer();
+
+    // Register the webhook handler so POST /webhook triggers the agent
+    setWebhookHandler(async (payload: any) => {
+        const prompt = `[WEBHOOK EVENT] An external service triggered this event.\nPayload:\n${JSON.stringify(payload, null, 2)}\n\nAnalyze this event and take appropriate action or summarize it for the user.`;
+        const response = await runAgentLoop(prompt);
+        await sendProactiveMessage(`🌐 **Webhook Event Received**\n\n${response.substring(0, 2000)}`);
+    });
 
 
     const token = process.env.TELEGRAM_BOT_TOKEN;
