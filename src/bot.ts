@@ -1,9 +1,10 @@
 import { Bot, InputFile, InlineKeyboard } from 'grammy';
 import axios from 'axios';
 import { runAgentLoop } from './agent';
-import { saveMessage, setSetting } from './db';
+import { saveMessage, setSetting, storeDocumentChunk } from './db';
 import { transcribeVoice, generateVoice } from './voice';
 import { askGeminiVision } from './subagents';
+import { generateEmbedding } from './embeddings';
 const pdfParse = require('pdf-parse');
 
 
@@ -190,13 +191,33 @@ export function setupBot(token: string, allowedUserId: number) {
                 return;
             }
 
-            // Cap the text to keep within reasonable prompt limits (~20k tokens)
-            const maxChars = 80000;
-            const cappedText = pdfText.length > maxChars ? pdfText.substring(0, maxChars) + "\n\n...[TRUNCATED FOR LENGTH]" : pdfText;
+            await ctx.api.editMessageText(ctx.chat.id, statusMsg.message_id, '🧠 Generating semantic embeddings for document...');
 
-            console.log(`[Document] Parsed PDF: ${document.file_name} (${cappedText.length} chars)`);
+            // Chunk the document into paragraphs roughly 1500 chars in length
+            const chunkSize = 1500;
+            const chunks = [];
+            for (let i = 0; i < pdfText.length; i += chunkSize) {
+                chunks.push(pdfText.substring(i, i + chunkSize));
+            }
 
-            const combinedPrompt = `[System: The user just uploaded a PDF document named "${document.file_name}". Extracted Text: "${cappedText}"]\n\nUser's message: "${ctx.message.caption || 'Please summarize this document.'}"\n\nPlease respond to the user based on the document text.`;
+            // Embed each chunk and store in Semantic Memory (ignoring extremely tiny chunks)
+            for (let i = 0; i < chunks.length; i++) {
+                if (chunks[i].trim().length > 50) {
+                    try {
+                        const vector = await generateEmbedding(chunks[i]);
+                        storeDocumentChunk(document.file_name, i, chunks[i], vector);
+                    } catch (e) {
+                        console.error(`[Document] Failed to embed chunk ${i}`, e);
+                    }
+                }
+            }
+
+            console.log(`[Document] Parsed & Embedded PDF: ${document.file_name} (${chunks.length} chunks)`);
+
+            // Only feed the first chunk into the prompt as a preview to save context window. Let the agent use `search_document` for the rest.
+            const overviewText = chunks[0] + (chunks.length > 1 ? "\n\n...[TRUNCATED. Use search_document to read the rest.]" : "");
+
+            const combinedPrompt = `[System: The user uploaded a PDF document named "${document.file_name}". It has been chunked and saved to your semantic memory. Here is the first page preview:\n"${overviewText}"]\n\nUser's message: "${ctx.message.caption || 'Please summarize this document.'}"\n\nYou can use the search_document tool to find specific information inside this file using semantic search.`;
 
             try { saveMessage("user", `[Uploaded PDF: ${document.file_name}]: ${ctx.message.caption || '<No caption>'}`); } catch (e) { }
 

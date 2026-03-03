@@ -1,10 +1,11 @@
 import OpenAI from 'openai';
-import { storeMemory, searchMemories, getRecentMessages, getSetting } from './db';
+import { storeMemory, searchMemories, searchSemanticMemories, searchSemanticDocuments, getRecentMessages, getSetting } from './db';
 import { executeCommand, readFile, writeFile, listDirectory, deleteFile, searchFiles } from './localTools';
 import { getDynamicMcpTools, callMcpTool } from './mcp';
 import { askCodex, askDeepSeek, askClaudeEmergency } from './subagents';
 import { searchWeb } from './webTools';
 import { broadcastToCanvas } from './server';
+import { generateEmbedding } from './embeddings';
 
 const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     {
@@ -39,16 +40,31 @@ const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
         type: 'function',
         function: {
             name: 'search_memory',
-            description: 'Search the long-term persistent memory for previously stored facts using keyword matching.',
+            description: 'Search the long-term persistent memory for previously stored facts using semantic vector search. You can search using natural language or concepts.',
             parameters: {
                 type: 'object',
                 properties: {
-                    keyword: {
+                    query: {
                         type: 'string',
-                        description: 'A single strong keyword to search for (e.g., "color", "birthday", "project").'
+                        description: 'A concept, question, or natural language query to search for (e.g. "What is the user\'s favorite sport?").'
                     }
                 },
-                required: ['keyword']
+                required: ['query']
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'search_document',
+            description: 'Search through previously uploaded PDF documents using semantic vector math to find specific paragraphs or information.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    query: { type: 'string', description: 'The question or concept to search the document for.' },
+                    filename: { type: 'string', description: 'Optional. The specific filename to restrict the search to.' }
+                },
+                required: ['query']
             }
         }
     },
@@ -286,14 +302,50 @@ export async function runAgentLoop(userMessage: string, onStatusUpdate?: (status
                     if (toolCall.function.name === 'get_current_time') {
                         toolResultContent = new Date().toISOString();
                     } else if (toolCall.function.name === 'store_memory') {
-                        storeMemory(args.content);
-                        toolResultContent = "Memory stored successfully.";
+                        try {
+                            const vector = await generateEmbedding(args.content);
+                            storeMemory(args.content, vector);
+                            toolResultContent = "Memory and semantic vector stored successfully.";
+                        } catch (e) {
+                            console.error("[Agent Error] Failed to generate embedding for memory:", e);
+                            storeMemory(args.content); // Fallback to raw text without semantic powers
+                            toolResultContent = "Memory stored via fallback (Vector generation failed).";
+                        }
                     } else if (toolCall.function.name === 'search_memory') {
-                        const results = searchMemories(args.keyword);
-                        if (results.length === 0) {
-                            toolResultContent = "No memories found for that keyword.";
-                        } else {
-                            toolResultContent = "Found memories:\n" + results.map((r: any) => "- " + r.content).join("\n");
+                        try {
+                            const queryStr = args.query || args.keyword; // accommodate old cached tool calls using keyword
+                            const queryVector = await generateEmbedding(queryStr);
+                            const results = searchSemanticMemories(queryVector);
+
+                            // If semantic yields nothing, try a fallback keyword search just in case
+                            if (results.length === 0) {
+                                const fbResults = searchMemories(queryStr);
+                                if (fbResults.length === 0) {
+                                    toolResultContent = "No semantic or keyword memories found for that query.";
+                                } else {
+                                    toolResultContent = "Found exact keyword memories:\n" + fbResults.map((r: any) => "- " + r.content).join("\n");
+                                }
+                            } else {
+                                toolResultContent = "Found semantic memories:\n" + results.map((r: any) => `- ${r.content} (Confidence: ${(r.similarity * 100).toFixed(1)}%)`).join("\n");
+                            }
+                        } catch (e) {
+                            console.error("[Agent Error] Semantic Search failed, falling back to keyword:", e);
+                            const fallbackQuery = args.query || args.keyword;
+                            const fbResults = searchMemories(fallbackQuery);
+                            toolResultContent = "Found via fallback keyword search:\n" + fbResults.map((r: any) => "- " + r.content).join("\n");
+                        }
+                    } else if (toolCall.function.name === 'search_document') {
+                        try {
+                            const queryVector = await generateEmbedding(args.query);
+                            const results = searchSemanticDocuments(queryVector, args.filename);
+                            if (results.length === 0) {
+                                toolResultContent = "No relevant document segments found.";
+                            } else {
+                                toolResultContent = "Found relevant document segments:\n" + results.map((r: any) => `[From ${r.filename}]: ${r.content}`).join("\n\n");
+                            }
+                        } catch (e) {
+                            console.error("[Agent Error] Document Search failed:", e);
+                            toolResultContent = "Document search failed due to embedding error.";
                         }
                     } else if (toolCall.function.name === 'execute_command') {
                         // In Level 4, we directly execute. Note: In a production open bot, this requires extreme safety. 

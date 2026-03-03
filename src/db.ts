@@ -32,15 +32,35 @@ export function initDb() {
         CREATE TABLE IF NOT EXISTS memories (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             content TEXT NOT NULL,
+            vector TEXT,
             timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
         )
     `);
+
+    // In case the DB was already created in earlier levels, upgrade the schema.
+    try {
+        db.exec("ALTER TABLE memories ADD COLUMN vector TEXT");
+    } catch (e) {
+        // Ignored. Assuming column already exists.
+    }
 
     // Create settings table (for persisting app state)
     db.exec(`
         CREATE TABLE IF NOT EXISTS app_settings (
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
+        )
+    `);
+
+    // Create chunks table for Document RAG
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS documents (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            filename TEXT NOT NULL,
+            chunk_index INTEGER NOT NULL,
+            content TEXT NOT NULL,
+            vector TEXT NOT NULL,
+            timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
         )
     `);
 
@@ -87,10 +107,82 @@ export function getRecentMessages(limit: number = 20): Array<{ role: string, con
     return results;
 }
 
-export function storeMemory(content: string): void {
+export function storeMemory(content: string, vector?: number[]): void {
     if (!db) throw new Error("DB not initialized");
-    const stmt = db.prepare('INSERT INTO memories (content) VALUES (?)');
-    stmt.run(content);
+    const stmt = db.prepare('INSERT INTO memories (content, vector) VALUES (?, ?)');
+    stmt.run(content, vector ? JSON.stringify(vector) : null);
+}
+
+// Math Utility for Vector Search
+function cosineSimilarity(vecA: number[], vecB: number[]): number {
+    let dotProduct = 0;
+    let normA = 0;
+    let normB = 0;
+    for (let i = 0; i < vecA.length; i++) {
+        dotProduct += vecA[i] * vecB[i];
+        normA += vecA[i] * vecA[i];
+        normB += vecB[i] * vecB[i];
+    }
+    if (normA === 0 || normB === 0) return 0;
+    return dotProduct / (Math.sqrt(normA) * Math.sqrt(normB));
+}
+
+export function searchSemanticMemories(queryVector: number[], threshold: number = 0.3, limit: number = 5): Array<{ content: string; similarity: number }> {
+    if (!db) throw new Error("DB not initialized");
+
+    // We fetch all vectors into memory to calculate cosine.
+    // For a massive production database, you'd use a C++ extension like sqlite-vss or pgvector, 
+    // but JS Math is plenty fast for a personal assistant.
+    const stmt = db.prepare('SELECT content, vector FROM memories WHERE vector IS NOT NULL');
+    const rows = stmt.all() as Array<{ content: string; vector: string }>;
+
+    const results: Array<{ content: string; similarity: number }> = [];
+
+    for (const row of rows) {
+        try {
+            const rowVector = JSON.parse(row.vector) as number[];
+            const similarity = cosineSimilarity(queryVector, rowVector);
+            if (similarity > threshold) {
+                results.push({ content: row.content, similarity });
+            }
+        } catch (e) {
+            // Bad JSON
+        }
+    }
+
+    results.sort((a, b) => b.similarity - a.similarity);
+    return results.slice(0, limit);
+}
+
+export function storeDocumentChunk(filename: string, chunkIndex: number, content: string, vector: number[]): void {
+    if (!db) throw new Error("DB not initialized");
+    const stmt = db.prepare('INSERT INTO documents (filename, chunk_index, content, vector) VALUES (?, ?, ?, ?)');
+    stmt.run(filename, chunkIndex, content, JSON.stringify(vector));
+}
+
+export function searchSemanticDocuments(queryVector: number[], filename?: string, threshold: number = 0.3, limit: number = 5): Array<{ filename: string; content: string; similarity: number }> {
+    if (!db) throw new Error("DB not initialized");
+
+    // In production you would do math in C++, but we do it in JS for simplicity.
+    const stmt = db.prepare(filename ? 'SELECT filename, content, vector FROM documents WHERE filename = ?' : 'SELECT filename, content, vector FROM documents');
+    const rows = (filename ? stmt.all(filename) : stmt.all()) as Array<{ filename: string; content: string; vector: string }>;
+
+    const results: Array<{ filename: string; content: string; similarity: number }> = [];
+
+    for (const row of rows) {
+        try {
+            const rowVector = JSON.parse(row.vector) as number[];
+            const similarity = cosineSimilarity(queryVector, rowVector);
+            if (similarity > threshold) {
+                results.push({ filename: row.filename, content: row.content, similarity });
+            }
+        } catch (e) {
+            // Bad JSON
+        }
+    }
+
+    results.sort((a, b) => b.similarity - a.similarity);
+    return results.slice(0, limit);
 }
 
 export function searchMemories(keyword: string): Array<{ content: string }> {
