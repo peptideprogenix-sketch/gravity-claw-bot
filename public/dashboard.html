@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Gravity Claw — Mission Control</title>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&family=JetBrains+Mono:wght@400;600&display=swap"
+        rel="stylesheet" />
+    <style>
+        :root {
+            --bg: #0a0a0f;
+            --card: #111118;
+            --border: #1e1e2d;
+            --accent: #6c47ff;
+            --accent2: #00d4aa;
+            --accent3: #ff6b6b;
+            --text: #e8e8f0;
+            --muted: #6b7280;
+            --glow: 0 0 20px rgba(108, 71, 255, 0.3);
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background: var(--bg);
+            color: var(--text);
+            font-family: 'Inter', sans-serif;
+            min-height: 100vh;
+            padding: 24px;
+        }
+
+        header {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            margin-bottom: 28px;
+        }
+
+        header .logo {
+            width: 42px;
+            height: 42px;
+            background: linear-gradient(135deg, var(--accent), var(--accent2));
+            border-radius: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 22px;
+            box-shadow: var(--glow);
+        }
+
+        header h1 {
+            font-size: 22px;
+            font-weight: 700;
+            letter-spacing: -0.3px;
+        }
+
+        header p {
+            color: var(--muted);
+            font-size: 13px;
+        }
+
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: var(--accent2);
+            animation: pulse 2s infinite;
+            margin-left: auto;
+        }
+
+        @keyframes pulse {
+
+            0%,
+            100% {
+                opacity: 1
+            }
+
+            50% {
+                opacity: 0.3
+            }
+        }
+
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 16px;
+        }
+
+        .card {
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            padding: 20px;
+            position: relative;
+            overflow: hidden;
+            transition: border-color 0.3s;
+        }
+
+        .card:hover {
+            border-color: var(--accent);
+        }
+
+        .card::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 2px;
+            background: linear-gradient(90deg, var(--accent), var(--accent2));
+            opacity: 0;
+            transition: opacity 0.3s;
+        }
+
+        .card.flash::before {
+            opacity: 1;
+        }
+
+        .card-title {
+            font-size: 11px;
+            font-weight: 600;
+            letter-spacing: 1px;
+            text-transform: uppercase;
+            color: var(--muted);
+            margin-bottom: 14px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .card-title span {
+            font-size: 16px;
+        }
+
+        /* Stats row */
+        .stat {
+            font-size: 36px;
+            font-weight: 700;
+            line-height: 1;
+        }
+
+        .stat-label {
+            color: var(--muted);
+            font-size: 12px;
+            margin-top: 4px;
+        }
+
+        /* Tool feed */
+        #tool-feed {
+            max-height: 220px;
+            overflow-y: auto;
+        }
+
+        .tool-entry {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 8px 0;
+            border-bottom: 1px solid var(--border);
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 12px;
+            animation: slideIn 0.3s ease;
+        }
+
+        @keyframes slideIn {
+            from {
+                opacity: 0;
+                transform: translateX(-8px);
+            }
+
+            to {
+                opacity: 1;
+                transform: none;
+            }
+        }
+
+        .tool-entry:last-child {
+            border-bottom: none;
+        }
+
+        .tool-badge {
+            background: rgba(108, 71, 255, 0.2);
+            color: var(--accent);
+            border-radius: 6px;
+            padding: 2px 8px;
+            font-size: 11px;
+            white-space: nowrap;
+            flex-shrink: 0;
+        }
+
+        .tool-time {
+            color: var(--muted);
+            font-size: 11px;
+            margin-left: auto;
+            flex-shrink: 0;
+        }
+
+        /* Persona badge */
+        .persona-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            background: rgba(108, 71, 255, 0.15);
+            border: 1px solid rgba(108, 71, 255, 0.4);
+            border-radius: 999px;
+            padding: 8px 16px;
+            font-size: 15px;
+            font-weight: 600;
+        }
+
+        /* Alerts / Tasks */
+        .list-item {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 9px 0;
+            border-bottom: 1px solid var(--border);
+            font-size: 13px;
+        }
+
+        .list-item:last-child {
+            border-bottom: none;
+        }
+
+        .badge {
+            border-radius: 6px;
+            padding: 2px 8px;
+            font-size: 11px;
+            font-weight: 600;
+        }
+
+        .badge-green {
+            background: rgba(0, 212, 170, 0.2);
+            color: var(--accent2);
+        }
+
+        .badge-red {
+            background: rgba(255, 107, 107, 0.2);
+            color: var(--accent3);
+        }
+
+        .badge-yellow {
+            background: rgba(251, 191, 36, 0.2);
+            color: #fbbf24;
+        }
+
+        .badge-purple {
+            background: rgba(108, 71, 255, 0.2);
+            color: var(--accent);
+        }
+
+        .empty {
+            color: var(--muted);
+            font-size: 13px;
+            font-style: italic;
+        }
+
+        #ws-status {
+            font-size: 11px;
+            color: var(--muted);
+            margin-top: 6px;
+        }
+    </style>
+</head>
+
+<body>
+    <header>
+        <div class="logo">🦾</div>
+        <div>
+            <h1>Gravity Claw — Mission Control</h1>
+            <p id="ws-status">Connecting to agent...</p>
+        </div>
+        <div class="status-dot" id="status-dot"></div>
+    </header>
+
+    <div class="grid">
+
+        <!-- Tool Activity Feed -->
+        <div class="card" id="card-tools" style="grid-column: span 2;">
+            <div class="card-title"><span>⚡</span> Live Tool Activity</div>
+            <div id="tool-feed">
+                <p class="empty">Waiting for agent activity...</p>
+            </div>
+            <div style="margin-top:12px; color:var(--muted); font-size:12px;">
+                Total calls this session: <strong id="tool-count" style="color:var(--accent)">0</strong>
+            </div>
+        </div>
+
+        <!-- Active Persona -->
+        <div class="card">
+            <div class="card-title"><span>🎭</span> Active Persona</div>
+            <div class="persona-badge" id="persona-display">🤖 Loading...</div>
+        </div>
+
+        <!-- Memory Stats -->
+        <div class="card">
+            <div class="card-title"><span>🧠</span> Memory</div>
+            <div class="stat" id="memory-count">—</div>
+            <div class="stat-label">memories stored</div>
+            <div style="margin-top:16px; font-size:12px; color:var(--muted);" id="memory-latest">Loading...</div>
+        </div>
+
+        <!-- Active Alerts -->
+        <div class="card">
+            <div class="card-title"><span>🔔</span> Active Alerts</div>
+            <div id="alerts-list">
+                <p class="empty">No alerts configured.</p>
+            </div>
+        </div>
+
+        <!-- Task Queue -->
+        <div class="card">
+            <div class="card-title"><span>⏰</span> Task Queue</div>
+            <div id="tasks-list">
+                <p class="empty">No queued tasks.</p>
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const ws = new WebSocket(`${proto}//${location.host}`);
+        let toolCount = 0;
+
+        ws.onopen = () => {
+            document.getElementById('ws-status').textContent = '🟢 Connected to agent in real-time';
+            document.getElementById('status-dot').style.background = '#00d4aa';
+            ws.send(JSON.stringify({ type: 'dashboard_hello' }));
+        };
+
+        ws.onclose = () => {
+            document.getElementById('ws-status').textContent = '🔴 Disconnected — refresh to reconnect';
+            document.getElementById('status-dot').style.background = '#ff6b6b';
+        };
+
+        ws.onmessage = (e) => {
+            try {
+                const msg = JSON.parse(e.data);
+                if (msg.event === 'tool_call') {
+                    const data = JSON.parse(msg.payload);
+                    addToolEntry(data.tool, data.timestamp);
+                } else if (msg.event === 'dashboard_state') {
+                    const state = JSON.parse(msg.payload);
+                    updateDashboard(state);
+                }
+            } catch { }
+        };
+
+        function addToolEntry(tool, ts) {
+            toolCount++;
+            document.getElementById('tool-count').textContent = toolCount;
+            const feed = document.getElementById('tool-feed');
+            const empty = feed.querySelector('.empty');
+            if (empty) empty.remove();
+            const entry = document.createElement('div');
+            entry.className = 'tool-entry';
+            const time = new Date(ts).toLocaleTimeString();
+            entry.innerHTML = `<span class="tool-badge">${tool}</span><span class="tool-time">${time}</span>`;
+            feed.insertBefore(entry, feed.firstChild);
+            // Trim to last 20
+            while (feed.children.length > 20) feed.removeChild(feed.lastChild);
+            // Flash the card
+            const card = document.getElementById('card-tools');
+            card.classList.remove('flash');
+            void card.offsetWidth;
+            card.classList.add('flash');
+            setTimeout(() => card.classList.remove('flash'), 600);
+        }
+
+        function updateDashboard(state) {
+            // Persona
+            if (state.persona) {
+                document.getElementById('persona-display').textContent = state.persona;
+            }
+            // Memory
+            if (state.memoryCount !== undefined) {
+                document.getElementById('memory-count').textContent = state.memoryCount;
+            }
+            // Alerts
+            const alertsList = document.getElementById('alerts-list');
+            if (state.alerts && state.alerts.length > 0) {
+                alertsList.innerHTML = state.alerts.map(a =>
+                    `<div class="list-item"><span class="badge badge-green">active</span><span>${a.name}</span><span style="color:var(--muted);font-size:11px;margin-left:auto">${a.dataSource}</span></div>`
+                ).join('');
+            } else {
+                alertsList.innerHTML = '<p class="empty">No alerts configured.</p>';
+            }
+            // Tasks
+            const tasksList = document.getElementById('tasks-list');
+            if (state.tasks && state.tasks.length > 0) {
+                tasksList.innerHTML = state.tasks.slice(0, 8).map(t => {
+                    const cls = t.status === 'done' ? 'badge-green' : t.status === 'failed' ? 'badge-red' : t.status === 'running' ? 'badge-yellow' : 'badge-purple';
+                    return `<div class="list-item"><span class="badge ${cls}">${t.status}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${t.goal.substring(0, 50)}</span></div>`;
+                }).join('');
+            } else {
+                tasksList.innerHTML = '<p class="empty">No queued tasks.</p>';
+            }
+        }
+
+        // Poll for state every 5s
+        setInterval(() => {
+            if (ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ type: 'get_dashboard_state' }));
+            }
+        }, 5000);
+    </script>
+</body>
+
+</html>

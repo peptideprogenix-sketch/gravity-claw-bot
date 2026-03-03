@@ -15,6 +15,7 @@ import { createAlert, listAlerts, deleteAlert } from './alerts';
 import { getCryptoPrice, getRssFeed, checkPageChange } from './feeds';
 import { loadProfile, updateProfile, getProfileSnapshot, formatProfile } from './profile';
 import { getActivePersona, setActivePersona, listPersonas, PERSONAS } from './personas';
+import { listPullRequests, getPullRequest, createIssue, listCommits, searchCode } from './github';
 
 const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     {
@@ -438,6 +439,88 @@ const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
                 required: ['personaId']
             }
         }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'github_list_prs',
+            description: 'List pull requests for a GitHub repository.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    owner: { type: 'string', description: 'Repository owner (username or org).' },
+                    repo: { type: 'string', description: 'Repository name.' },
+                    state: { type: 'string', enum: ['open', 'closed', 'all'], description: 'PR state filter (default: open).' }
+                },
+                required: ['owner', 'repo']
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'github_get_pr',
+            description: 'Get details and file changes of a specific pull request.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    owner: { type: 'string' },
+                    repo: { type: 'string' },
+                    prNumber: { type: 'number', description: 'The PR number.' }
+                },
+                required: ['owner', 'repo', 'prNumber']
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'github_create_issue',
+            description: 'Create a new GitHub issue in a repository.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    owner: { type: 'string' },
+                    repo: { type: 'string' },
+                    title: { type: 'string', description: 'Issue title.' },
+                    body: { type: 'string', description: 'Issue body / description.' },
+                    labels: { type: 'array', items: { type: 'string' }, description: 'Optional labels.' }
+                },
+                required: ['owner', 'repo', 'title', 'body']
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'github_list_commits',
+            description: 'List recent commits for a GitHub repository.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    owner: { type: 'string' },
+                    repo: { type: 'string' },
+                    limit: { type: 'number', description: 'Number of commits (default 10).' }
+                },
+                required: ['owner', 'repo']
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'github_search_code',
+            description: 'Search code across GitHub. Optionally scope to a specific owner or repo.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    query: { type: 'string', description: 'Search query.' },
+                    owner: { type: 'string', description: 'Optional GitHub username/org to scope search.' },
+                    repo: { type: 'string', description: 'Optional repo name to scope search (requires owner).' }
+                },
+                required: ['query']
+            }
+        }
     }
 ];
 
@@ -659,6 +742,16 @@ export async function runAgentLoop(userMessage: string, onStatusUpdate?: (status
                         toolResultContent = formatProfile();
                     } else if (toolCall.function.name === 'set_persona') {
                         toolResultContent = setActivePersona(args.personaId);
+                    } else if (toolCall.function.name === 'github_list_prs') {
+                        toolResultContent = await listPullRequests(args.owner, args.repo, args.state);
+                    } else if (toolCall.function.name === 'github_get_pr') {
+                        toolResultContent = await getPullRequest(args.owner, args.repo, args.prNumber);
+                    } else if (toolCall.function.name === 'github_create_issue') {
+                        toolResultContent = await createIssue(args.owner, args.repo, args.title, args.body, args.labels);
+                    } else if (toolCall.function.name === 'github_list_commits') {
+                        toolResultContent = await listCommits(args.owner, args.repo, args.limit);
+                    } else if (toolCall.function.name === 'github_search_code') {
+                        toolResultContent = await searchCode(args.query, args.owner, args.repo);
                     } else if (toolCall.function.name === 'set_alert') {
                         const alert = createAlert({ name: args.name, dataSource: args.dataSource, condition: args.condition, message: args.message });
                         toolResultContent = `Alert "${alert.name}" created with ID: ${alert.id}. It will be checked every minute.`;
@@ -761,6 +854,12 @@ export async function runAgentLoop(userMessage: string, onStatusUpdate?: (status
                     if (onStatusUpdate) {
                         onStatusUpdate(`✅ Finished: \`${toolCall.function.name}\``);
                     }
+
+                    // Broadcast tool activity to the dashboard in real-time
+                    broadcastToCanvas('tool_call', JSON.stringify({
+                        tool: toolCall.function.name,
+                        timestamp: new Date().toISOString()
+                    }));
 
                     messages.push({
                         role: 'tool',
