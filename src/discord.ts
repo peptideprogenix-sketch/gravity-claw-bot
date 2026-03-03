@@ -5,6 +5,25 @@ import { saveMessage } from './db';
 let activeDiscordClient: Client | null = null;
 let activeAllowedUserId: string | null = null;
 
+async function sendDiscordAgentResponse(message: Message, statusMsg: Message, response: string): Promise<string> {
+    let text = response;
+    const match = text.match(/\[IMAGE_URL:\s*(https?:\/\/[^\]]+)\]/i);
+
+    if (match && match[1]) {
+        const url = match[1];
+        text = text.replace(match[0], '').trim();
+        try { await statusMsg.delete(); } catch (e) { }
+        if (text) {
+            await message.reply({ content: text, files: [url] });
+        } else {
+            await message.reply({ files: [url] });
+        }
+    } else {
+        await statusMsg.edit(text);
+    }
+    return text;
+}
+
 export async function setupDiscord(token: string, allowedUserIdStr: string) {
     const client = new Client({
         intents: [
@@ -60,11 +79,11 @@ export async function setupDiscord(token: string, allowedUserIdStr: string) {
 
             const response = await runAgentLoop(userMessage, onStatusUpdate);
 
-            // Output final response to user
-            await statusMsg.edit(response);
+            // Output final response to user and natively attach images if present
+            const strippedResponse = await sendDiscordAgentResponse(message, statusMsg, response);
 
             try {
-                saveMessage("assistant", `[Discord] ${response}`);
+                saveMessage("assistant", `[Discord] ${strippedResponse}`);
             } catch (e) {
                 console.error("[Discord] Failed storing assistant message", e);
             }

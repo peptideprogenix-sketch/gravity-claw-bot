@@ -11,6 +11,24 @@ const pdfParse = require('pdf-parse');
 let activeBotInstance: Bot | null = null;
 let activeAllowedUserId: number | null = null;
 
+async function sendAgentResponse(ctx: any, statusMsg: any, response: string): Promise<string> {
+    let text = response;
+    const match = text.match(/\[IMAGE_URL:\s*(https?:\/\/[^\]]+)\]/i);
+
+    if (match && match[1]) {
+        const url = match[1];
+        text = text.replace(match[0], '').trim();
+        try { await ctx.api.deleteMessage(ctx.chat.id, statusMsg.message_id); } catch (e) { }
+        await ctx.replyWithPhoto(url);
+        if (text) {
+            await ctx.reply(text);
+        }
+    } else {
+        await ctx.api.editMessageText(ctx.chat.id, statusMsg.message_id, text);
+    }
+    return text; // Return stripped text
+}
+
 export function setupBot(token: string, allowedUserId: number) {
     const bot = new Bot(token);
 
@@ -82,11 +100,11 @@ export function setupBot(token: string, allowedUserId: number) {
 
             const response = await runAgentLoop(userMessage, onStatusUpdate);
 
-            // Output final response to user
-            await ctx.api.editMessageText(ctx.chat.id, statusMsg.message_id, response);
+            // Output final response to user (and handle images)
+            const strippedResponse = await sendAgentResponse(ctx, statusMsg, response);
 
             // Save the outgoing assistant response to the database
-            try { saveMessage("assistant", response); } catch (e) { console.error("Failed storing assistant message", e); }
+            try { saveMessage("assistant", strippedResponse); } catch (e) { console.error("Failed storing assistant message", e); }
 
         } catch (error) {
             console.error('[Bot Error] Error processing message:', error);
@@ -143,9 +161,9 @@ export function setupBot(token: string, allowedUserId: number) {
 
             const agentResponse = await runAgentLoop(combinedPrompt, onStatusUpdate);
 
-            await ctx.api.editMessageText(ctx.chat.id, statusMsg.message_id, agentResponse);
+            const strippedResponse = await sendAgentResponse(ctx, statusMsg, agentResponse);
 
-            try { saveMessage("assistant", agentResponse); } catch (e) { }
+            try { saveMessage("assistant", strippedResponse); } catch (e) { }
 
         } catch (error) {
             console.error('[Bot Image Error]', error);
@@ -230,9 +248,9 @@ export function setupBot(token: string, allowedUserId: number) {
             await ctx.api.editMessageText(ctx.chat.id, statusMsg.message_id, '🧠 Analyzing document...');
             const agentResponse = await runAgentLoop(combinedPrompt, onStatusUpdate);
 
-            await ctx.api.editMessageText(ctx.chat.id, statusMsg.message_id, agentResponse);
+            const strippedResponse = await sendAgentResponse(ctx, statusMsg, agentResponse);
 
-            try { saveMessage("assistant", agentResponse); } catch (e) { }
+            try { saveMessage("assistant", strippedResponse); } catch (e) { }
 
         } catch (error) {
             console.error('[Bot Document Error]', error);
@@ -281,10 +299,10 @@ export function setupBot(token: string, allowedUserId: number) {
             // 4. Run Agent Loop
             const agentResponse = await runAgentLoop(transcribedText, onStatusUpdate);
 
-            await ctx.api.editMessageText(ctx.chat.id, statusMsg.message_id, agentResponse);
+            const strippedResponse = await sendAgentResponse(ctx, statusMsg, agentResponse);
 
             // Save DB response
-            try { saveMessage("assistant", agentResponse); } catch (e) { console.error("Failed storing assistant message", e); }
+            try { saveMessage("assistant", strippedResponse); } catch (e) { console.error("Failed storing assistant message", e); }
 
             // 5. Check if ElevenLabs is configured. If not, reply with text.
             if (!process.env.ELEVENLABS_API_KEY || process.env.ELEVENLABS_API_KEY.includes('your_elevenlabs_api_key')) {
@@ -294,11 +312,11 @@ export function setupBot(token: string, allowedUserId: number) {
 
             // 6. Generate Voice TTS using ElevenLabs
             await ctx.replyWithChatAction('record_voice');
-            const ttsAudioBuffer = await generateVoice(agentResponse);
+            const ttsAudioBuffer = await generateVoice(strippedResponse);
 
             // 7. Send the resulting audio buffer as a Voice note to Telegram
             const inputFile = new InputFile(ttsAudioBuffer, "response.mp3");
-            await ctx.replyWithVoice(inputFile, { caption: agentResponse }); // Optional caption with the text
+            await ctx.replyWithVoice(inputFile, { caption: strippedResponse }); // Optional caption with the text
 
         } catch (error) {
             console.error('[Bot Voice Error]', error);

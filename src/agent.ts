@@ -6,6 +6,8 @@ import { askCodex, askDeepSeek, askClaudeEmergency } from './subagents';
 import { searchWeb } from './webTools';
 import { broadcastToCanvas } from './server';
 import { generateEmbedding } from './embeddings';
+import { generateImage } from './image';
+import { runCodeInterpreter } from './sandbox';
 
 const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     {
@@ -214,6 +216,30 @@ const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
                 required: ['htmlPayload']
             }
         }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'generate_image',
+            description: 'Generate an AI image using DALL-E 3 based on a highly detailed prompt. Returns the URL of the generated image. You MUST format the URL in your final response to the user exactly like this: [IMAGE_URL: https://...]',
+            parameters: {
+                type: 'object',
+                properties: { prompt: { type: 'string', description: 'The exhaustive, highly detailed description of the image to generate.' } },
+                required: ['prompt']
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'run_code_interpreter',
+            description: 'Execute sandboxed Javascript/Node.js code to perform exact mathematical calculations, data analysis, string manipulation, or logic. This is a pure V8 sandbox. Use it when you need to compute something accurately without hallucinating. The last executed line should assign the final output to a variable named `result`.',
+            parameters: {
+                type: 'object',
+                properties: { code: { type: 'string', description: 'The raw javascript code to execute. Must end with assigning the answer to `result`. Example: "const result = Math.sqrt(144);"' } },
+                required: ['code']
+            }
+        }
     }
 ];
 
@@ -372,6 +398,12 @@ export async function runAgentLoop(userMessage: string, onStatusUpdate?: (status
                     } else if (toolCall.function.name === 'update_canvas') {
                         broadcastToCanvas('html_update', args.htmlPayload);
                         toolResultContent = "Canvas successfully updated with the HTML payload.";
+                    } else if (toolCall.function.name === 'generate_image') {
+                        const url = await generateImage(args.prompt);
+                        toolResultContent = `Image generated successfully at URL: ${url}`;
+                    } else if (toolCall.function.name === 'run_code_interpreter') {
+                        toolResultContent = await runCodeInterpreter(args.code);
+                        console.log(`[Interpreter] Result: ${toolResultContent}`);
                     } else if (toolCall.function.name.startsWith('mcp__')) {
                         // Route requests meant for external MCP connections to the bridge
                         toolResultContent = await callMcpTool(toolCall.function.name, args);
