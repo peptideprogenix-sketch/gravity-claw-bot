@@ -6,6 +6,8 @@ import { transcribeVoice, generateVoice } from './voice';
 import { askGeminiVision } from './subagents';
 import { generateEmbedding } from './embeddings';
 import { listDynamicSkills } from './dynamicTools';
+import { PERSONAS, setActivePersona } from './personas';
+import { formatProfile } from './profile';
 const pdfParse = require('pdf-parse');
 
 
@@ -68,6 +70,19 @@ export function setupBot(token: string, allowedUserId: number) {
         await ctx.reply(`🧰 **Custom Skills Registry**\n\n${skillList}`, { parse_mode: 'Markdown' });
     });
 
+    bot.command('profile', async (ctx) => {
+        const profile = formatProfile();
+        await ctx.reply(`📊 **Your Profile**\n\n${profile}`, { parse_mode: 'Markdown' });
+    });
+
+    bot.command('persona', async (ctx) => {
+        const keyboard = new InlineKeyboard();
+        for (const p of PERSONAS) {
+            keyboard.text(`${p.emoji} ${p.name}`, `setpersona_${p.id}`).row();
+        }
+        await ctx.reply('🎭 **Choose a Persona:**', { reply_markup: keyboard, parse_mode: 'Markdown' });
+    });
+
     // Handle Inline Keyboard callbacks
     bot.on('callback_query:data', async (ctx) => {
         if (ctx.callbackQuery.data.startsWith('setmodel_')) {
@@ -80,6 +95,11 @@ export function setupBot(token: string, allowedUserId: number) {
                 console.error("[Bot] Failed to switch model setting", e);
                 await ctx.answerCallbackQuery({ text: 'Error switching models.' });
             }
+        } else if (ctx.callbackQuery.data.startsWith('setpersona_')) {
+            const personaId = ctx.callbackQuery.data.substring('setpersona_'.length);
+            const result = setActivePersona(personaId);
+            await ctx.answerCallbackQuery({ text: `Persona switched!` });
+            await ctx.editMessageText(result, { parse_mode: 'Markdown' });
         }
     });
 

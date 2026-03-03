@@ -2,6 +2,8 @@ import { Client, GatewayIntentBits, Message } from 'discord.js';
 import { runAgentLoop } from './agent';
 import { saveMessage } from './db';
 import { listDynamicSkills } from './dynamicTools';
+import { setActivePersona, listPersonas } from './personas';
+import { formatProfile } from './profile';
 
 let activeDiscordClient: Client | null = null;
 let activeAllowedUserId: string | null = null;
@@ -61,6 +63,21 @@ export async function setupDiscord(token: string, allowedUserIdStr: string) {
         if (userMessage.startsWith('/skills')) {
             const skillList = listDynamicSkills();
             await message.reply(`🧰 **Custom Skills Registry**\n\n${skillList}`);
+            return;
+        }
+
+        if (userMessage.startsWith('/profile')) {
+            await message.reply(`📊 **Your Profile**\n\n${formatProfile()}`);
+            return;
+        }
+
+        if (userMessage.startsWith('/persona')) {
+            const arg = userMessage.split(' ')[1];
+            if (arg) {
+                await message.reply(setActivePersona(arg));
+            } else {
+                await message.reply(`🎭 **Available Personas:**\n\n${listPersonas()}\n\nUse /persona <id> to switch.`);
+            }
             return;
         }
 

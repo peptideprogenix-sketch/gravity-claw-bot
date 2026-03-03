@@ -13,6 +13,8 @@ import { createExecutionPlan, SubTask } from './planner';
 import { enqueueTask, getTaskStatus } from './taskQueue';
 import { createAlert, listAlerts, deleteAlert } from './alerts';
 import { getCryptoPrice, getRssFeed, checkPageChange } from './feeds';
+import { loadProfile, updateProfile, getProfileSnapshot, formatProfile } from './profile';
+import { getActivePersona, setActivePersona, listPersonas, PERSONAS } from './personas';
 
 const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     {
@@ -400,6 +402,42 @@ const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
                 required: ['url']
             }
         }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'update_profile',
+            description: 'Update a specific field in the user\'s long-term profile. Categories: identity (name, location, occupation), preferences (language, tone, topics), goals (short_term, long_term, projects), context (current_mood, recent_event).',
+            parameters: {
+                type: 'object',
+                properties: {
+                    category: { type: 'string', enum: ['identity', 'preferences', 'goals', 'context'], description: 'Profile category.' },
+                    key: { type: 'string', description: 'The field name to set (e.g. "name", "location").' },
+                    value: { type: 'string', description: 'The value to store.' }
+                },
+                required: ['category', 'key', 'value']
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'get_profile',
+            description: 'Retrieve and display the user\'s full structured profile.',
+            parameters: { type: 'object', properties: {} }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'set_persona',
+            description: 'Switch the active AI persona. Available personas: default, professional, creative, coach, dev, research.',
+            parameters: {
+                type: 'object',
+                properties: { personaId: { type: 'string', description: 'The persona ID to activate.' } },
+                required: ['personaId']
+            }
+        }
     }
 ];
 
@@ -436,8 +474,14 @@ async function runToolByName(toolName: string, args: Record<string, any>): Promi
 }
 
 export async function runAgentLoop(userMessage: string, onStatusUpdate?: (status: string) => void): Promise<string> {
+    // Build dynamic system prompt: persona + profile snapshot
+    const activePersona = getActivePersona();
+    const profileSnapshot = getProfileSnapshot();
+    const profileContext = profileSnapshot ? `\n\nKnown user profile: ${profileSnapshot}` : '';
+    const systemContent = activePersona.systemPrompt + profileContext;
+
     const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
-        { role: 'system', content: "You are Gravity Claw, a lean and secure personal AI agent. You have access to persistent memory tools. If the user tells you a fact about themselves, ALWAYS use store_memory to save it. If the user asks you about themselves, ALWAYS use search_memory first before guessing." }
+        { role: 'system', content: systemContent }
     ];
 
     // INJECT RECENT CONTEXT
@@ -609,6 +653,12 @@ export async function runAgentLoop(userMessage: string, onStatusUpdate?: (status
                     } else if (toolCall.function.name.startsWith('skill__')) {
                         const skillName = toolCall.function.name.substring('skill__'.length);
                         toolResultContent = await executeDynamicSkill(skillName, args);
+                    } else if (toolCall.function.name === 'update_profile') {
+                        toolResultContent = updateProfile(args.category, args.key, args.value);
+                    } else if (toolCall.function.name === 'get_profile') {
+                        toolResultContent = formatProfile();
+                    } else if (toolCall.function.name === 'set_persona') {
+                        toolResultContent = setActivePersona(args.personaId);
                     } else if (toolCall.function.name === 'set_alert') {
                         const alert = createAlert({ name: args.name, dataSource: args.dataSource, condition: args.condition, message: args.message });
                         toolResultContent = `Alert "${alert.name}" created with ID: ${alert.id}. It will be checked every minute.`;

@@ -4,6 +4,8 @@ import { sendProactiveMessage } from './bot';
 import { getPendingTasks, markTaskRunning, markTaskDone, markTaskFailed } from './taskQueue';
 import { getActiveAlerts, markAlertTriggered, evaluateCondition } from './alerts';
 import { getCryptoPrice } from './feeds';
+import { getRecentMessages, storeMemory, getSetting, setSetting } from './db';
+import { generateEmbedding } from './embeddings';
 
 /**
  * Initializes the cron jobs that give Gravity Claw its heartbeat.
@@ -73,6 +75,26 @@ export function setupHeartbeat() {
                 markTaskFailed(task.id, err.message);
                 console.error(`[TaskQueue] Task ${task.id} failed:`, err);
             }
+        }
+
+        // -- Auto-summarize conversation history every 20 messages --
+        try {
+            const lastCount = parseInt(getSetting('last_summary_count') || '0', 10);
+            const messages = getRecentMessages(25);
+            if (messages.length - lastCount >= 20) {
+                const conversation = messages
+                    .slice(0, -5) // keep last 5 fresh
+                    .map(m => `${m.role}: ${m.content.substring(0, 300)}`)
+                    .join('\n');
+                const summaryPrompt = `Summarize the following conversation in 3-5 bullet points. Focus on facts, decisions, and user preferences:\n\n${conversation}`;
+                const summary = await runAgentLoop(summaryPrompt);
+                const vec = await generateEmbedding(summary).catch(() => undefined);
+                storeMemory(`[SUMMARY] ${summary}`, vec);
+                setSetting('last_summary_count', String(messages.length));
+                console.log('[Heartbeat] Conversation auto-summarized and stored to memory.');
+            }
+        } catch (e: any) {
+            console.error('[Heartbeat] Auto-summarization failed:', e.message);
         }
     });
 
