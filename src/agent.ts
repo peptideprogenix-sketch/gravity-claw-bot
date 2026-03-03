@@ -19,6 +19,7 @@ import { listPullRequests, getPullRequest, createIssue, listCommits, searchCode 
 import { sendEmail, draftEmail } from './email';
 import { createReminder, listReminders, deleteReminder, formatReminders } from './reminders';
 import { createNote, listNotes, searchNotes, deleteNote, formatNotesList } from './notes';
+import { browserNavigate, browserExtract, browserClick, browserFill, browserScreenshot } from './browser';
 
 const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     {
@@ -635,6 +636,65 @@ const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
                 required: ['query']
             }
         }
+    },
+    // ─── BROWSER ─────────────────────────────────────────────────────────────
+    {
+        type: 'function',
+        function: {
+            name: 'browser_navigate',
+            description: 'Navigate the controlled Chromium browser to a URL. Must be called before extract/click/fill/screenshot.',
+            parameters: {
+                type: 'object',
+                properties: { url: { type: 'string', description: 'The full URL to navigate to (include https://).' } },
+                required: ['url']
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'browser_extract',
+            description: 'Extract visible text content and links from the current browser page. Works on JavaScript-rendered SPAs.',
+            parameters: {
+                type: 'object',
+                properties: { limit: { type: 'number', description: 'Max characters to return (default 3000).' } }
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'browser_click',
+            description: 'Click an element on the current page. Accepts CSS selector (e.g. "button#submit") or visible text (e.g. "Sign in").',
+            parameters: {
+                type: 'object',
+                properties: { selector: { type: 'string', description: 'CSS selector or visible text of the element to click.' } },
+                required: ['selector']
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'browser_fill',
+            description: 'Fill a form input field on the current page.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    selector: { type: 'string', description: 'CSS selector of the input field (e.g. "input[name=email]").' },
+                    value: { type: 'string', description: 'Value to type into the field.' }
+                },
+                required: ['selector', 'value']
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'browser_screenshot',
+            description: 'Take a screenshot of the current browser page. The image will be sent to you in Telegram/Discord.',
+            parameters: { type: 'object', properties: {} }
+        }
     }
 ];
 
@@ -913,6 +973,16 @@ export async function runAgentLoop(userMessage: string, onStatusUpdate?: (status
                     } else if (toolCall.function.name === 'check_page') {
                         const result = await checkPageChange(args.url, args.previousHash);
                         toolResultContent = `Page hash: ${result.hash} | Content length: ${result.contentLength} bytes | Changed: ${result.changed ? 'YES ⚠️' : 'No'}`;
+                    } else if (toolCall.function.name === 'browser_navigate') {
+                        toolResultContent = await browserNavigate(args.url);
+                    } else if (toolCall.function.name === 'browser_extract') {
+                        toolResultContent = await browserExtract(args.limit);
+                    } else if (toolCall.function.name === 'browser_click') {
+                        toolResultContent = await browserClick(args.selector);
+                    } else if (toolCall.function.name === 'browser_fill') {
+                        toolResultContent = await browserFill(args.selector, args.value);
+                    } else if (toolCall.function.name === 'browser_screenshot') {
+                        toolResultContent = await browserScreenshot();
                     } else if (toolCall.function.name === 'plan_and_execute') {
                         try {
                             if (onStatusUpdate) onStatusUpdate('📐 Creating execution plan...');
