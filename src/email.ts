@@ -63,11 +63,11 @@ export async function readEmails(maxResults = 10): Promise<string> {
     if (!messages.length) return 'No unread emails in your inbox.';
 
     const details = await Promise.all(
-        messages.slice(0, maxResults).map((m: { id?: string }) => gmail.users.messages.get({ userId: 'me', id: m.id!, format: 'metadata', metadataHeaders: ['From', 'Subject', 'Date'] }))
+        messages.slice(0, maxResults).map(m => gmail.users.messages.get({ userId: 'me', id: m.id!, format: 'metadata', metadataHeaders: ['From', 'Subject', 'Date'] }))
     );
 
     return details.map((d: any, i: number) => {
-        const h: Record<string, string | undefined> = Object.fromEntries((d.data.payload?.headers || []).map((h: { name: string, value: string }) => [h.name, h.value]));
+        const h: Record<string, string | undefined> = Object.fromEntries((d.data.payload?.headers || []).map((h: any) => [h.name, h.value]));
         return `${i + 1}. **${h['Subject'] || '(no subject)'}**\n   From: ${h['From']}\n   Date: ${h['Date']}\n   ID: ${d.data.id}`;
     }).join('\n\n');
 }
@@ -80,11 +80,11 @@ export async function searchEmails(query: string, maxResults = 8): Promise<strin
     if (!messages.length) return `No emails found for query: "${query}"`;
 
     const details = await Promise.all(
-        messages.map((m: { id?: string }) => gmail.users.messages.get({ userId: 'me', id: m.id!, format: 'metadata', metadataHeaders: ['From', 'Subject', 'Date'] }))
+        messages.map(m => gmail.users.messages.get({ userId: 'me', id: m.id!, format: 'metadata', metadataHeaders: ['From', 'Subject', 'Date'] }))
     );
 
     return `Found ${messages.length} email(s) for "${query}":\n\n` + details.map((d: any, i: number) => {
-        const h: Record<string, string | undefined> = Object.fromEntries((d.data.payload?.headers || []).map((h: { name: string, value: string }) => [h.name, h.value]));
+        const h: Record<string, string | undefined> = Object.fromEntries((d.data.payload?.headers || []).map((h: any) => [h.name, h.value]));
         return `${i + 1}. **${h['Subject'] || '(no subject)'}**\n   From: ${h['From']}\n   Date: ${h['Date']}`;
     }).join('\n\n');
 }
@@ -93,7 +93,7 @@ export async function searchEmails(query: string, maxResults = 8): Promise<strin
 export async function getEmailBody(messageId: string): Promise<string> {
     const { gmail } = createGmailClient();
     const msg = await gmail.users.messages.get({ userId: 'me', id: messageId, format: 'full' });
-    const headers: Record<string, string | undefined> = Object.fromEntries((msg.data.payload?.headers || []).map((h: { name: string, value: string }) => [h.name, h.value]));
+    const headers: Record<string, string | undefined> = Object.fromEntries((msg.data.payload?.headers || []).map((h: any) => [h.name, h.value]));
 
     let body = '';
     const parts = msg.data.payload?.parts || [];
