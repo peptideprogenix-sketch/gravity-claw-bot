@@ -10,6 +10,7 @@ import { PERSONAS, setActivePersona } from './personas';
 import { formatProfile } from './profile';
 import { formatNotesList, listNotes } from './notes';
 import { formatReminders } from './reminders';
+import { formatSchedules } from './scheduler';
 const pdfParse = require('pdf-parse');
 
 
@@ -86,6 +87,11 @@ export function setupBot(token: string, allowedUserId: number) {
     bot.command('reminders', async (ctx) => {
         const formatted = formatReminders();
         await ctx.reply(`⏰ **Pending Reminders**\n\n${formatted}`, { parse_mode: 'Markdown' });
+    });
+
+    bot.command('schedules', async (ctx) => {
+        const formatted = formatSchedules();
+        await ctx.reply(`🤖 **Active Automations**\n\n${formatted}`, { parse_mode: 'Markdown' });
     });
 
     bot.command('persona', async (ctx) => {

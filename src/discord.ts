@@ -6,6 +6,7 @@ import { setActivePersona, listPersonas } from './personas';
 import { formatProfile } from './profile';
 import { formatNotesList, listNotes } from './notes';
 import { formatReminders } from './reminders';
+import { formatSchedules } from './scheduler';
 
 let activeDiscordClient: Client | null = null;
 let activeAllowedUserId: string | null = null;
@@ -81,6 +82,11 @@ export async function setupDiscord(token: string, allowedUserIdStr: string) {
 
         if (userMessage.startsWith('/reminders')) {
             await message.reply(`⏰ **Pending Reminders**\n\n${formatReminders()}`);
+            return;
+        }
+
+        if (userMessage.startsWith('/schedules')) {
+            await message.reply(`🤖 **Active Automations**\n\n${formatSchedules()}`);
             return;
         }
 

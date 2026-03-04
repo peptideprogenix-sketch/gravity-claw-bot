@@ -7,6 +7,7 @@ import { getCryptoPrice } from './feeds';
 import { getRecentMessages, storeMemory, getSetting, setSetting } from './db';
 import { generateEmbedding } from './embeddings';
 import { getDueReminders, markReminderFired } from './reminders';
+import { getAllSchedules, isDue, markScheduleRan } from './scheduler';
 
 /**
  * Initializes the cron jobs that give Gravity Claw its heartbeat.
@@ -46,9 +47,20 @@ export function setupHeartbeat() {
             try {
                 await sendProactiveMessage(`⏰ **Reminder:** ${reminder.message}`);
                 markReminderFired(reminder.id);
-                console.log(`[Reminders] Fired reminder ${reminder.id}: "${reminder.message}"`);
             } catch (e: any) {
                 console.error(`[Reminders] Failed to fire reminder ${reminder.id}:`, e.message);
+            }
+        }
+
+        // -- Run due scheduled automations --
+        const schedules = getAllSchedules().filter(s => s.enabled);
+        for (const schedule of schedules) {
+            if (isDue(schedule.cron, schedule.lastRun)) {
+                console.log(`[Scheduler] Firing automation [${schedule.id}]: "${schedule.name}"`);
+                markScheduleRan(schedule.id);
+                runAgentLoop(schedule.goal)
+                    .then(result => sendProactiveMessage(`⏰ **Automation: ${schedule.name}**\n\n${result.substring(0, 2000)}`))
+                    .catch((e: any) => console.error(`[Scheduler] Automation ${schedule.id} failed:`, e.message));
             }
         }
         // -- Run alert evaluator --

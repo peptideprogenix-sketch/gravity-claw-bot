@@ -20,6 +20,7 @@ import { sendEmail, draftEmail } from './email';
 import { createReminder, listReminders, deleteReminder, formatReminders } from './reminders';
 import { createNote, listNotes, searchNotes, deleteNote, formatNotesList } from './notes';
 import { browserNavigate, browserExtract, browserClick, browserFill, browserScreenshot } from './browser';
+import { createSchedule, listSchedules, deleteSchedule, formatSchedules } from './scheduler';
 
 const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
     {
@@ -695,6 +696,43 @@ const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
             description: 'Take a screenshot of the current browser page. The image will be sent to you in Telegram/Discord.',
             parameters: { type: 'object', properties: {} }
         }
+    },
+    // ─── SCHEDULER ───────────────────────────────────────────────────────────
+    {
+        type: 'function',
+        function: {
+            name: 'schedule_automation',
+            description: 'Schedule a recurring automation. The agent will run the goal autonomously on the given cron schedule and send you the result.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    name: { type: 'string', description: 'Short display name for this automation.' },
+                    goal: { type: 'string', description: 'The natural language goal to execute on schedule.' },
+                    cron: { type: 'string', description: 'Standard 5-field cron expression (e.g. "0 8 * * *" = every day at 8am).' }
+                },
+                required: ['name', 'goal', 'cron']
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'list_schedules',
+            description: 'List all active scheduled automations.',
+            parameters: { type: 'object', properties: {} }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'delete_schedule',
+            description: 'Delete a scheduled automation by ID.',
+            parameters: {
+                type: 'object',
+                properties: { scheduleId: { type: 'string', description: 'The schedule ID to delete.' } },
+                required: ['scheduleId']
+            }
+        }
     }
 ];
 
@@ -964,6 +1002,14 @@ export async function runAgentLoop(userMessage: string, onStatusUpdate?: (status
                     } else if (toolCall.function.name === 'delete_alert') {
                         const deleted = deleteAlert(args.alertId);
                         toolResultContent = deleted ? `Alert ${args.alertId} deleted.` : `Alert ${args.alertId} not found.`;
+                    } else if (toolCall.function.name === 'schedule_automation') {
+                        const s = createSchedule(args.name, args.goal, args.cron);
+                        toolResultContent = `Automation [${s.id}] scheduled!\n• **${s.name}** — \`${s.cron}\`\n• Goal: ${s.goal}\n\nIt will run automatically on schedule and send you the results.`;
+                    } else if (toolCall.function.name === 'list_schedules') {
+                        toolResultContent = formatSchedules();
+                    } else if (toolCall.function.name === 'delete_schedule') {
+                        const ok = deleteSchedule(args.scheduleId);
+                        toolResultContent = ok ? `Schedule ${args.scheduleId} deleted.` : `Schedule ${args.scheduleId} not found.`;
                     } else if (toolCall.function.name === 'get_crypto_price') {
                         const data = await getCryptoPrice(args.coinId);
                         toolResultContent = `${data.name.toUpperCase()} price: $${data.price.toLocaleString()} USD | 24h change: ${data.change24h.toFixed(2)}%`;
