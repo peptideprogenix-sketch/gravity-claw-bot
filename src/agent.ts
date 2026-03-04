@@ -16,7 +16,7 @@ import { getCryptoPrice, getRssFeed, checkPageChange } from './feeds';
 import { loadProfile, updateProfile, getProfileSnapshot, formatProfile } from './profile';
 import { getActivePersona, setActivePersona, listPersonas, PERSONAS } from './personas';
 import { listPullRequests, getPullRequest, createIssue, listCommits, searchCode } from './github';
-import { sendEmail, draftEmail } from './email';
+import { sendEmail, draftEmail, readEmails, searchEmails, getEmailBody } from './email';
 import { createReminder, listReminders, deleteReminder, formatReminders } from './reminders';
 import { createNote, listNotes, searchNotes, deleteNote, formatNotesList } from './notes';
 import { browserNavigate, browserExtract, browserClick, browserFill, browserScreenshot } from './browser';
@@ -562,6 +562,44 @@ const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = [
             }
         }
     },
+    {
+        type: 'function',
+        function: {
+            name: 'read_emails',
+            description: 'Read unread emails from Gmail inbox.',
+            parameters: {
+                type: 'object',
+                properties: { maxResults: { type: 'number', description: 'Max emails to return (default 10).' } }
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'search_emails',
+            description: 'Search Gmail using Gmail search syntax (e.g. "from:john", "subject:invoice", "is:unread").',
+            parameters: {
+                type: 'object',
+                properties: {
+                    query: { type: 'string', description: 'Gmail search query.' },
+                    maxResults: { type: 'number', description: 'Max results (default 8).' }
+                },
+                required: ['query']
+            }
+        }
+    },
+    {
+        type: 'function',
+        function: {
+            name: 'get_email_body',
+            description: 'Get the full body of a specific email by its message ID.',
+            parameters: {
+                type: 'object',
+                properties: { messageId: { type: 'string', description: 'Gmail message ID (from read_emails or search_emails).' } },
+                required: ['messageId']
+            }
+        }
+    },
     // ─── REMINDERS ───────────────────────────────────────────────────────────
     {
         type: 'function',
@@ -860,6 +898,16 @@ export async function runAgentLoop(userMessage: string, onStatusUpdate?: (status
 
                     if (toolCall.function.name === 'get_current_time') {
                         toolResultContent = new Date().toISOString();
+                    } else if (toolCall.function.name === 'send_email') {
+                        toolResultContent = await sendEmail({ to: args.to, subject: args.subject, body: args.body, cc: args.cc });
+                    } else if (toolCall.function.name === 'draft_email') {
+                        toolResultContent = draftEmail({ to: args.to, subject: args.subject, body: args.body, cc: args.cc });
+                    } else if (toolCall.function.name === 'read_emails') {
+                        toolResultContent = await readEmails(args.maxResults);
+                    } else if (toolCall.function.name === 'search_emails') {
+                        toolResultContent = await searchEmails(args.query, args.maxResults);
+                    } else if (toolCall.function.name === 'get_email_body') {
+                        toolResultContent = await getEmailBody(args.messageId);
                     } else if (toolCall.function.name === 'store_memory') {
                         try {
                             const vector = await generateEmbedding(args.content);
